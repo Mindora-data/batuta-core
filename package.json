@@ -19,7 +19,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "vitest run",
-    "cli": "tsx cli/batuta.ts"
+    "cli": "tsx cli/batuta.ts",
+    "benchmark": "tsx benchmarks/run-local-benchmark.ts"
   },
   "engines": {
     "node": ">=18"
