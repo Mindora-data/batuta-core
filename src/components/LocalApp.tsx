@@ -1,0 +1,776 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { LanguageProvider, LanguageSwitch, useI18n } from "@/components/language";
+import { MarkdownView } from "@/components/Markdown";
+import { IconArrowUp, IconChat, IconFiles, IconSetup } from "@/components/icons";
+import { defaultModelFor } from "@/lib/catalog";
+import { aiName, providerLabel } from "@/lib/defaults";
+import { classifyUpload, writeMeta } from "@/lib/files";
+import { uid } from "@/lib/id";
+import type { LocalAiStatus } from "@/lib/ollama";
+import { applyFileWrite, historyFromChat, reviewerFor, runOrchestration, trimConversationHistory } from "@/lib/orchestration";
+import { bundlePreview, preferredHtml } from "@/lib/preview";
+import { isUncheckedResult } from "@/lib/review-note";
+import type { Activity, CatalogProviderId, CompletionResult, ModelCaller, ProjectFile, ServerKeyFlags, Worker } from "@/lib/types";
+import { buildZip } from "@/lib/zip";
+
+type TabId = "chat" | "files" | "settings";
+
+type LocalAiChoice = {
+  id: string;
+  provider: "ollama" | CatalogProviderId;
+  model: string;
+  label: string;
+  tag?: "recommended" | "light";
+  enabled: boolean;
+};
+
+type LocalChatMessage = {
+  id: string;
+  role: "user" | "leader";
+  content: string;
+  activities?: Activity[];
+  unchecked?: boolean;
+};
+
+const STORAGE_KEYS = "batuta:core:keys";
+const STORAGE_STATE = "batuta:core:state";
+const OPTIONAL_PROVIDERS: CatalogProviderId[] = ["openai", "anthropic", "gemini", "deepseek", "mistral", "groq", "openrouter"];
+
+function modelTag(model: string): "recommended" | "light" | undefined {
+  const lower = model.toLowerCase();
+  if (lower.startsWith("qwen3.5:9b")) return "recommended";
+  if (lower.startsWith("gemma4:e4b")) return "light";
+  return undefined;
+}
+
+function LocalShell() {
+  const { t, locale } = useI18n();
+  const [tab, setTab] = useState<TabId>("chat");
+  const [localAi, setLocalAi] = useState<LocalAiStatus | null>(null);
+  const [serverKeys, setServerKeys] = useState<Partial<ServerKeyFlags>>({});
+  const [ownKeys, setOwnKeys] = useState<Record<string, string>>({});
+  const [draftKeys, setDraftKeys] = useState<Record<string, string>>({});
+  const [enabledIds, setEnabledIds] = useState<Record<string, boolean>>({});
+  const [directorId, setDirectorId] = useState<string>("");
+  const [reviewEnabled, setReviewEnabled] = useState<boolean>(true);
+  const [instructions, setInstructions] = useState<string>("");
+  const [files, setFiles] = useState<ProjectFile[]>([]);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [messages, setMessages] = useState<LocalChatMessage[]>([]);
+  const [draft, setDraft] = useState<string>("");
+  const [running, setRunning] = useState<boolean>(false);
+  const [liveActivities, setLiveActivities] = useState<Activity[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const checkLocalAi = useCallback(async () => {
+    try {
+      const response = await fetch("/api/local-models", { cache: "no-store" });
+      if (response.ok) {
+        const data = (await response.json()) as LocalAiStatus;
+        setLocalAi(data);
+      }
+    } catch {
+      setLocalAi({ allowed: true, running: false, models: [] });
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkLocalAi();
+    void fetch("/api/status", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { serverKeys?: ServerKeyFlags } | null) => {
+        if (data?.serverKeys) setServerKeys(data.serverKeys);
+      })
+      .catch(() => {});
+    try {
+      const savedKeys = JSON.parse(localStorage.getItem(STORAGE_KEYS) || "{}") as Record<string, string>;
+      if (savedKeys && typeof savedKeys === "object") setOwnKeys(savedKeys);
+      const saved = JSON.parse(localStorage.getItem(STORAGE_STATE) || "null") as {
+        enabledIds?: Record<string, boolean>;
+        directorId?: string;
+        reviewEnabled?: boolean;
+        instructions?: string;
+        files?: ProjectFile[];
+        messages?: LocalChatMessage[];
+      } | null;
+      if (saved) {
+        if (saved.enabledIds) setEnabledIds(saved.enabledIds);
+        if (saved.directorId) setDirectorId(saved.directorId);
+        if (typeof saved.reviewEnabled === "boolean") setReviewEnabled(saved.reviewEnabled);
+        if (typeof saved.instructions === "string") setInstructions(saved.instructions);
+        if (Array.isArray(saved.files)) setFiles(saved.files);
+        if (Array.isArray(saved.messages)) setMessages(saved.messages);
+      }
+    } catch {
+      /* ignore private mode */
+    }
+  }, [checkLocalAi]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_STATE,
+        JSON.stringify({ enabledIds, directorId, reviewEnabled, instructions, files, messages }),
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [enabledIds, directorId, reviewEnabled, instructions, files, messages]);
+
+  const choices = useMemo<LocalAiChoice[]>(() => {
+    const list: LocalAiChoice[] = [];
+    for (const model of localAi?.models ?? []) {
+      const id = `ollama:${model}`;
+      list.push({
+        id,
+        provider: "ollama",
+        model,
+        label: aiName("ollama", model),
+        tag: modelTag(model),
+        enabled: enabledIds[id] ?? true,
+      });
+    }
+    for (const provider of OPTIONAL_PROVIDERS) {
+      const hasKey = Boolean(ownKeys[provider]?.trim() || serverKeys[provider]);
+      if (!hasKey) continue;
+      const model = defaultModelFor(provider, []);
+      const id = `${provider}:${model}`;
+      list.push({
+        id,
+        provider,
+        model,
+        label: `${providerLabel(provider)} · ${model}`,
+        enabled: enabledIds[id] ?? true,
+      });
+    }
+    return list;
+  }, [localAi, ownKeys, serverKeys, enabledIds]);
+
+  const activeChoices = useMemo(() => choices.filter((c) => c.enabled), [choices]);
+
+  const director = useMemo(() => {
+    if (activeChoices.length === 0) return null;
+    const picked = activeChoices.find((c) => c.id === directorId);
+    if (picked) return picked;
+    const rec = activeChoices.find((c) => c.tag === "recommended");
+    return rec ?? activeChoices[0];
+  }, [activeChoices, directorId]);
+
+  const workers = useMemo<Worker[]>(() => {
+    if (!director) return [];
+    const others = activeChoices.filter((c) => c.id !== director.id);
+    const pool = others.length > 0 ? others : [director];
+    return pool.map((choice, idx) => ({
+      id: `w-${idx + 1}`,
+      name: choice.label,
+      provider: choice.provider,
+      model: choice.model,
+      role: locale === "es" ? "Ejecuta tareas y revisa entregas." : "Executes tasks and reviews deliverables.",
+      enabled: true,
+    }));
+  }, [activeChoices, director, locale]);
+
+  const localCount = activeChoices.filter((c) => c.provider === "ollama").length;
+
+  function toggleChoice(id: string) {
+    setEnabledIds((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
+  }
+
+  function saveOwnKey(provider: CatalogProviderId) {
+    const value = (draftKeys[provider] ?? "").trim();
+    if (!value) return;
+    const next = { ...ownKeys, [provider]: value };
+    setOwnKeys(next);
+    setDraftKeys((prev) => ({ ...prev, [provider]: "" }));
+    try {
+      localStorage.setItem(STORAGE_KEYS, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function removeOwnKey(provider: CatalogProviderId) {
+    const next = { ...ownKeys };
+    delete next[provider];
+    setOwnKeys(next);
+    try {
+      localStorage.setItem(STORAGE_KEYS, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function handleSend(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || running || !director) return;
+    setError(null);
+    setDraft("");
+    const userMsg: LocalChatMessage = { id: uid("m"), role: "user", content: text };
+    const nextHistory = trimConversationHistory(historyFromChat(messages));
+    setMessages((prev) => [...prev, userMsg]);
+    setRunning(true);
+    setLiveActivities([]);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const callModel: ModelCaller = async ({ role, worker, messages: modelMessages, tools, temperature, signal }) => {
+      const target = role === "leader" ? director : worker ?? director;
+      const apiKey = target.provider === "ollama" ? "" : ownKeys[target.provider] ?? "";
+      const response = await fetch("/api/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json", "accept-language": locale },
+        signal: signal ?? controller.signal,
+        body: JSON.stringify({
+          provider: target.provider,
+          model: target.model,
+          apiKey,
+          messages: modelMessages,
+          tools,
+          temperature,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as (CompletionResult & { error?: string }) | null;
+      if (!response.ok || !data || data.error) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      return data;
+    };
+
+    try {
+      const reviewer = reviewEnabled ? reviewerFor({ provider: director.provider, model: director.model }, workers) ?? undefined : undefined;
+      const output = await runOrchestration({
+        userMessage: text,
+        files,
+        leader: { provider: director.provider, model: director.model, instructions },
+        workers,
+        callModel,
+        locale,
+        instructions,
+        history: nextHistory,
+        signal: controller.signal,
+        ...(reviewer ? { reviewWithSecondModel: true, reviewer } : {}),
+        onActivity: (activity) => setLiveActivities((prev) => [...prev, activity]),
+      });
+      setFiles(output.files);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: uid("m"),
+          role: "leader",
+          content: output.message,
+          activities: output.activities,
+          unchecked: isUncheckedResult(output),
+        },
+      ]);
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      abortRef.current = null;
+      setRunning(false);
+    }
+  }
+
+  async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files;
+    if (!picked || picked.length === 0) return;
+    let next = files;
+    for (const file of Array.from(picked)) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const classified = await classifyUpload(file.name, bytes, file.type);
+      next = applyFileWrite(next, file.name, classified.content, "user", Date.now(), locale, writeMeta(classified), { allowRelativePaths: true }).files;
+    }
+    setFiles(next);
+    event.target.value = "";
+  }
+
+  function handleDownloadZip() {
+    const bytes = buildZip(files.map((f) => ({ name: f.name, content: f.content })));
+    const blob = new Blob([bytes as unknown as BlobPart], { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "batuta-project.zip";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const activeFile = files.find((f) => f.name === selectedFile) ?? files[0] ?? null;
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-paper text-ink">
+      <header className="sticky top-0 z-20 border-b border-line bg-paper px-4 py-2">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <img src="/batuta-mark.png" alt="" width={28} height={28} className="h-7 w-7" />
+            <span className="text-[1.1rem] font-medium tracking-tight">{t("brand")}</span>
+            <span className="hidden rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted sm:inline">
+              {t("localBadge")}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="status-pill"
+              onClick={() => setTab("settings")}
+              className="flex min-h-9 items-center gap-1.5 rounded-full border border-line px-3 text-[13px] text-ink hover:border-ink"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${activeChoices.length === 0 ? "border border-ink" : "bg-ink"}`} />
+              <span>
+                {activeChoices.length === 0
+                  ? t("pillNoAi")
+                  : localCount > 0 && localCount === activeChoices.length
+                    ? t("pillLocalReady", { count: localCount })
+                    : t("pillReady", { count: activeChoices.length })}
+              </span>
+            </button>
+            <LanguageSwitch />
+          </div>
+        </div>
+        <nav className="mx-auto mt-2 flex w-full max-w-4xl gap-1" aria-label="Main">
+          {(
+            [
+              ["chat", t("tabChat"), IconChat],
+              ["files", `${t("tabFiles")}${files.length ? ` (${files.length})` : ""}`, IconFiles],
+              ["settings", t("tabSettings"), IconSetup],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              data-testid={`tab-${id}`}
+              onClick={() => setTab(id)}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ${
+                tab === id ? "bg-ink text-white" : "text-muted hover:text-ink"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6">
+        {tab === "chat" ? (
+          <div className="flex flex-1 flex-col">
+            {activeChoices.length === 0 ? (
+              <div className="mx-auto my-8 max-w-lg rounded-box border border-ink p-6 text-center">
+                <h1 className="text-xl font-medium">{t("setupNeededTitle")}</h1>
+                <p className="mt-2 text-sm leading-6 text-muted">{t("setupNeededBody")}</p>
+                <p className="mt-3 rounded-field bg-soft px-3 py-2 font-mono text-xs text-ink">
+                  ollama pull qwen3.5:9b
+                </p>
+                <div className="mt-4 flex justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void checkLocalAi()}
+                    className="min-h-10 rounded-full border border-ink px-4 text-sm font-medium"
+                  >
+                    {t("refreshLocal")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab("settings")}
+                    className="min-h-10 rounded-full bg-ink px-4 text-sm font-medium text-white"
+                  >
+                    {t("goSettings")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {messages.length === 0 && activeChoices.length > 0 ? (
+              <div className="mx-auto my-10 max-w-xl text-center">
+                <h1 className="text-2xl font-medium tracking-tight sm:text-3xl">{t("emptyChatTitle")}</h1>
+                <p className="mt-3 text-sm leading-6 text-muted">{t("emptyChatSub")}</p>
+                {director ? (
+                  <p className="mt-4 text-xs text-muted">
+                    {t("directorTitle")}: <span className="font-medium text-ink">{director.label}</span>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex-1 space-y-4">
+              {messages.map((msg) => (
+                <article
+                  key={msg.id}
+                  className={`rounded-box border px-4 py-3 ${
+                    msg.role === "user" ? "ml-auto max-w-2xl border-ink bg-soft" : "border-line bg-paper"
+                  }`}
+                >
+                  {msg.activities && msg.activities.length > 0 ? (
+                    <ul className="mb-2 space-y-1 border-b border-line pb-2 text-xs text-muted">
+                      {msg.activities.slice(-6).map((act) => (
+                        <li key={act.id}>· {act.label}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {msg.role === "leader" ? (
+                    <MarkdownView source={msg.content} />
+                  ) : (
+                    <p className="whitespace-pre-wrap text-sm leading-6">{msg.content}</p>
+                  )}
+                  {msg.unchecked ? <p className="mt-2 text-xs text-muted">{t("reviewUnchecked")}</p> : null}
+                </article>
+              ))}
+              {running ? (
+                <div className="rounded-box border border-line px-4 py-3 text-xs text-muted">
+                  <p className="font-medium text-ink">{t("working")}</p>
+                  {liveActivities.slice(-5).map((act) => (
+                    <p key={act.id} className="mt-1">
+                      · {act.label}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+              {error ? <p className="rounded-field border border-ink px-3 py-2 text-sm">{error}</p> : null}
+            </div>
+
+            <form onSubmit={(e) => void handleSend(e)} className="mt-6">
+              <div className="rounded-box border border-ink bg-paper p-2">
+                <textarea
+                  rows={3}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={t("chatPlaceholder")}
+                  className="w-full resize-none bg-transparent px-2 py-2 text-base leading-6 outline-none placeholder:text-muted"
+                />
+                <div className="flex items-center justify-between gap-2 px-1 pb-1">
+                  {messages.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setMessages([])}
+                      className="min-h-9 text-xs text-muted underline hover:text-ink"
+                    >
+                      {t("newChat")}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {running ? (
+                    <button
+                      type="button"
+                      onClick={() => abortRef.current?.abort()}
+                      className="min-h-10 rounded-full border border-ink px-4 text-sm font-medium"
+                    >
+                      {t("stop")}
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!draft.trim() || !director}
+                      className="inline-flex min-h-10 items-center gap-1 rounded-full bg-ink px-5 text-sm font-medium text-white disabled:opacity-40"
+                    >
+                      {t("send")}
+                      <IconArrowUp className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
+          </div>
+        ) : null}
+
+        {tab === "files" ? (
+          <div className="space-y-6">
+            <section className="rounded-box border border-line p-4">
+              <h2 className="text-sm font-medium">{t("instructionsTitle")}</h2>
+              <textarea
+                rows={3}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder={t("instructionsPlaceholder")}
+                className="mt-2 w-full rounded-field border border-line bg-paper p-2.5 text-sm outline-none focus:border-ink"
+              />
+            </section>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const name = `nota-${files.length + 1}.md`;
+                  setFiles((prev) => applyFileWrite(prev, name, "", "user", Date.now(), locale, undefined, { allowRelativePaths: true }).files);
+                  setSelectedFile(name);
+                }}
+                className="min-h-10 rounded-full border border-ink px-4 text-sm font-medium"
+              >
+                {t("addFile")}
+              </button>
+              <label className="inline-flex min-h-10 cursor-pointer items-center rounded-full border border-line px-4 text-sm hover:border-ink">
+                {t("uploadFiles")}
+                <input type="file" multiple className="hidden" onChange={(e) => void handleUpload(e)} />
+              </label>
+              {files.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadZip}
+                    className="min-h-10 rounded-full border border-line px-4 text-sm hover:border-ink"
+                  >
+                    {t("downloadZip")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const entry = preferredHtml(files);
+                      setPreviewHtml(entry ? bundlePreview(entry, files) : null);
+                    }}
+                    className="min-h-10 rounded-full border border-line px-4 text-sm hover:border-ink"
+                  >
+                    {t("preview")}
+                  </button>
+                </>
+              ) : null}
+            </div>
+
+            {previewHtml ? (
+              <div className="rounded-box border border-ink p-3">
+                <div className="mb-2 flex justify-end">
+                  <button type="button" onClick={() => setPreviewHtml(null)} className="text-xs underline">
+                    {t("closePreview")}
+                  </button>
+                </div>
+                <iframe
+                  title={t("preview")}
+                  sandbox="allow-scripts"
+                  srcDoc={previewHtml}
+                  className="h-96 w-full rounded-field border border-line bg-white"
+                />
+              </div>
+            ) : null}
+
+            {files.length === 0 ? (
+              <p className="text-sm text-muted">{t("filesEmpty")}</p>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-[14rem_1fr]">
+                <ul className="space-y-1">
+                  {files.map((file) => (
+                    <li key={file.name}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFile(file.name)}
+                        className={`w-full truncate rounded-field px-3 py-2 text-left text-sm ${
+                          activeFile?.name === file.name ? "bg-ink text-white" : "border border-line text-ink hover:border-ink"
+                        }`}
+                      >
+                        {file.name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {activeFile ? (
+                  <div className="rounded-box border border-line p-4">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-mono text-sm font-medium">{activeFile.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFiles((prev) => prev.filter((f) => f.name !== activeFile.name));
+                          setSelectedFile(null);
+                        }}
+                        className="text-xs text-muted underline hover:text-ink"
+                      >
+                        {t("deleteFile")}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={14}
+                      value={activeFile.content}
+                      onChange={(e) => {
+                        const content = e.target.value;
+                        setFiles((prev) =>
+                          prev.map((f) => (f.name === activeFile.name ? { ...f, content, updatedAt: Date.now() } : f)),
+                        );
+                      }}
+                      className="w-full rounded-field border border-line bg-paper p-3 font-mono text-xs leading-5 outline-none focus:border-ink"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "settings" ? (
+          <div className="space-y-6">
+            <section className="rounded-box border border-ink p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-medium">{t("myAisTitle")}</h2>
+                  <p className="mt-1 text-sm text-muted">{t("myAisSub")}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void checkLocalAi()}
+                  className="min-h-9 rounded-full border border-line px-3.5 text-xs font-medium hover:border-ink"
+                >
+                  {t("refreshLocal")}
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-field bg-soft p-3 text-sm">
+                <p className="font-medium">{t("localSectionTitle")}</p>
+                {localAi?.running ? (
+                  localAi.models.length > 0 ? (
+                    <p className="mt-1 text-xs text-muted">{t("localRunning")}</p>
+                  ) : (
+                    <p className="mt-1 text-xs text-muted">{t("localNoModels")}</p>
+                  )
+                ) : (
+                  <p className="mt-1 text-xs text-muted">
+                    {t("localNotRunning")} {t("localInstallHint")}
+                  </p>
+                )}
+              </div>
+
+              {choices.length > 0 ? (
+                <ul className="mt-4 divide-y divide-line border-t border-line">
+                  {choices.map((choice) => (
+                    <li key={choice.id} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{choice.label}</p>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                          <span>{choice.provider === "ollama" ? "Ollama · local" : providerLabel(choice.provider)}</span>
+                          {choice.tag === "recommended" ? (
+                            <span className="rounded-full border border-ink px-2 py-0.5 text-[11px] text-ink">
+                              {t("recommended")}
+                            </span>
+                          ) : null}
+                          {choice.tag === "light" ? (
+                            <span className="rounded-full border border-line px-2 py-0.5 text-[11px]">
+                              {t("lightOption")}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={choice.enabled}
+                        onClick={() => toggleChoice(choice.id)}
+                        className={`h-7 w-12 rounded-full border p-0.5 transition-colors ${
+                          choice.enabled ? "border-ink bg-ink" : "border-line bg-soft"
+                        }`}
+                      >
+                        <span
+                          className={`block h-5 w-5 rounded-full bg-paper transition-transform ${
+                            choice.enabled ? "translate-x-5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+
+            <section className="rounded-box border border-line p-5">
+              <h2 className="text-lg font-medium">{t("directorTitle")}</h2>
+              <p className="mt-1 text-sm text-muted">{t("directorSub")}</p>
+              {activeChoices.length > 0 ? (
+                <select
+                  value={director?.id ?? ""}
+                  onChange={(e) => setDirectorId(e.target.value)}
+                  className="mt-3 min-h-11 w-full rounded-field border border-line bg-paper px-3 text-sm outline-none focus:border-ink"
+                >
+                  {activeChoices.map((choice) => (
+                    <option key={choice.id} value={choice.id}>
+                      {choice.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              <label className="mt-4 flex items-start gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={reviewEnabled}
+                  onChange={(e) => setReviewEnabled(e.target.checked)}
+                  className="mt-1 h-4 w-4 accent-ink"
+                />
+                <span>
+                  <span className="font-medium">{t("reviewToggle")}</span>
+                  <span className="block text-xs text-muted">{t("reviewHint")}</span>
+                </span>
+              </label>
+            </section>
+
+            <section className="rounded-box border border-line p-5">
+              <h2 className="text-lg font-medium">{t("ownKeysTitle")}</h2>
+              <p className="mt-1 text-sm text-muted">{t("ownKeysSub")}</p>
+              <div className="mt-4 space-y-3">
+                {OPTIONAL_PROVIDERS.map((provider) => {
+                  const hasClient = Boolean(ownKeys[provider]?.trim());
+                  const hasServer = Boolean(serverKeys[provider]);
+                  return (
+                    <div key={provider} className="flex flex-wrap items-center gap-2">
+                      <span className="w-28 text-sm font-medium">{providerLabel(provider)}</span>
+                      {hasServer ? (
+                        <span className="text-xs text-muted">{t("serverKey")}</span>
+                      ) : hasClient ? (
+                        <>
+                          <span className="text-xs text-muted">{t("keySaved")}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeOwnKey(provider)}
+                            className="text-xs underline"
+                          >
+                            {t("clearKey")}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <input
+                            type="password"
+                            value={draftKeys[provider] ?? ""}
+                            onChange={(e) => setDraftKeys((prev) => ({ ...prev, [provider]: e.target.value }))}
+                            placeholder={`API key (${provider})`}
+                            className="min-h-10 min-w-0 flex-1 rounded-field border border-line bg-paper px-3 text-sm outline-none focus:border-ink"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => saveOwnKey(provider)}
+                            className="min-h-10 rounded-full border border-ink px-4 text-xs font-medium"
+                          >
+                            {t("saveKey")}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        ) : null}
+      </main>
+
+      <footer className="border-t border-line px-4 py-4 text-center text-xs text-muted">
+        {t("openSourceFooter")} ·{" "}
+        <a href="https://github.com/Mindora-data/batuta-core" target="_blank" rel="noreferrer" className="underline hover:text-ink">
+          GitHub
+        </a>{" "}
+        ·{" "}
+        <a href="https://batuta.mindoralabs.net" target="_blank" rel="noreferrer" className="underline hover:text-ink">
+          batuta.mindoralabs.net
+        </a>
+      </footer>
+    </div>
+  );
+}
+
+export function LocalApp() {
+  return (
+    <LanguageProvider>
+      <LocalShell />
+    </LanguageProvider>
+  );
+}
