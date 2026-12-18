@@ -9,6 +9,7 @@ import { aiName, providerLabel } from "@/lib/defaults";
 import { classifyUpload, writeMeta } from "@/lib/files";
 import { uid } from "@/lib/id";
 import type { LocalAiStatus } from "@/lib/ollama";
+import { isModelInstalled, parsePullProgressLine, RECOMMENDED_OLLAMA_MODELS } from "@/lib/ollama-pull";
 import { applyFileWrite, historyFromChat, reviewerFor, runOrchestration, trimConversationHistory } from "@/lib/orchestration";
 import { bundlePreview, preferredHtml } from "@/lib/preview";
 import { isUncheckedResult } from "@/lib/review-note";
@@ -65,6 +66,13 @@ function LocalShell() {
   const [liveActivities, setLiveActivities] = useState<Activity[]>([]);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const pullAbortRef = useRef<AbortController | null>(null);
+  const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [pullStatus, setPullStatus] = useState<string>("");
+  const [pullPercent, setPullPercent] = useState<number | null>(null);
+  const [pullMessage, setPullMessage] = useState<string | null>(null);
+  const [pullError, setPullError] = useState<string | null>(null);
+  const [customModel, setCustomModel] = useState<string>("");
 
   const checkLocalAi = useCallback(async () => {
     try {
@@ -76,6 +84,74 @@ function LocalShell() {
     } catch {
       setLocalAi({ allowed: true, running: false, models: [] });
     }
+  }, []);
+
+  const pullLocalModel = useCallback(
+    async (rawModel: string) => {
+      const model = rawModel.trim().toLowerCase();
+      if (!model) return;
+      pullAbortRef.current?.abort();
+      const controller = new AbortController();
+      pullAbortRef.current = controller;
+      setPullingModel(model);
+      setPullStatus("");
+      setPullPercent(0);
+      setPullError(null);
+      setPullMessage(null);
+      try {
+        const res = await fetch("/api/local-models/pull", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(data?.error || ("HTTP " + res.status));
+        }
+        if (res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+              const evt = parsePullProgressLine(line);
+              if (!evt) continue;
+              if (evt.error) throw new Error(evt.error);
+              setPullStatus(evt.status);
+              if (evt.percent !== undefined) setPullPercent(evt.percent);
+            }
+          }
+          if (buffer.trim()) {
+            const evt = parsePullProgressLine(buffer);
+            if (evt?.error) throw new Error(evt.error);
+            if (evt?.percent !== undefined) setPullPercent(evt.percent);
+          }
+        }
+        setPullPercent(100);
+        setPullMessage(t("pullDone", { model }));
+        setCustomModel("");
+        await checkLocalAi();
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          const detail = err instanceof Error ? err.message : String(err);
+          setPullError(t("pullFailed", { model, error: detail }));
+        }
+      } finally {
+        pullAbortRef.current = null;
+        setPullingModel(null);
+      }
+    },
+    [checkLocalAi, t],
+  );
+
+  const cancelPull = useCallback(() => {
+    pullAbortRef.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -363,22 +439,67 @@ function LocalShell() {
             {activeChoices.length === 0 ? (
               <div className="mx-auto my-8 max-w-lg rounded-box border border-ink p-6 text-center">
                 <h1 className="text-xl font-medium">{t("setupNeededTitle")}</h1>
-                <p className="mt-2 text-sm leading-6 text-muted">{t("setupNeededBody")}</p>
-                <p className="mt-3 rounded-field bg-soft px-3 py-2 font-mono text-xs text-ink">
-                  ollama pull qwen3.5:9b
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  {localAi?.running ? t("localNoModelsOneClick") : t("localNotRunningGuide")}
                 </p>
-                <div className="mt-4 flex justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void checkLocalAi()}
-                    className="min-h-10 rounded-full border border-ink px-4 text-sm font-medium"
-                  >
-                    {t("refreshLocal")}
-                  </button>
+                {localAi?.running ? (
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    {RECOMMENDED_OLLAMA_MODELS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={Boolean(pullingModel)}
+                        onClick={() => void pullLocalModel(item.id)}
+                        className={"min-h-10 rounded-full px-4 text-sm font-medium disabled:opacity-50 " + (item.tag === "recommended" ? "bg-ink text-white" : "border border-ink text-ink hover:bg-soft")}
+                      >
+                        {pullingModel === item.id
+                          ? t("downloadingModel", { model: item.id })
+                          : t("downloadModel", { model: item.id })}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <a
+                      href="https://ollama.com/download"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-10 items-center rounded-full bg-ink px-4 text-sm font-medium text-white"
+                    >
+                      {t("ollamaDownloadLink")}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void checkLocalAi()}
+                      className="min-h-10 rounded-full border border-ink px-4 text-sm font-medium"
+                    >
+                      {t("checkAgain")}
+                    </button>
+                  </div>
+                )}
+                {pullingModel ? (
+                  <div className="mt-4 text-left">
+                    <div className="flex items-center justify-between text-xs text-muted">
+                      <span>
+                        {t("downloadingModel", { model: pullingModel })}
+                        {pullStatus ? " · " + pullStatus : ""}
+                      </span>
+                      <span>{pullPercent !== null ? pullPercent + "%" : ""}</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-soft">
+                      <div
+                        className="h-full bg-ink transition-all"
+                        style={{ width: (pullPercent ?? 10) + "%" }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                {pullError ? <p className="mt-3 text-xs text-ink">{pullError}</p> : null}
+                <div className="mt-4">
                   <button
                     type="button"
                     onClick={() => setTab("settings")}
-                    className="min-h-10 rounded-full bg-ink px-4 text-sm font-medium text-white"
+                    className="text-xs text-muted underline hover:text-ink"
                   >
                     {t("goSettings")}
                   </button>
@@ -616,20 +737,137 @@ function LocalShell() {
                 </button>
               </div>
 
-              <div className="mt-4 rounded-field bg-soft p-3 text-sm">
+              <div className="mt-4 rounded-field bg-soft p-3.5 text-sm">
                 <p className="font-medium">{t("localSectionTitle")}</p>
                 {localAi?.running ? (
                   localAi.models.length > 0 ? (
                     <p className="mt-1 text-xs text-muted">{t("localRunning")}</p>
                   ) : (
-                    <p className="mt-1 text-xs text-muted">{t("localNoModels")}</p>
+                    <p className="mt-1 text-xs text-muted">{t("localNoModelsOneClick")}</p>
                   )
                 ) : (
-                  <p className="mt-1 text-xs text-muted">
-                    {t("localNotRunning")} {t("localInstallHint")}
-                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-muted">
+                      {t("localNotRunning")} {t("localNotRunningGuide")}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href="https://ollama.com/download"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-8 items-center rounded-full bg-ink px-3 text-xs font-medium text-white"
+                      >
+                        {t("ollamaDownloadLink")}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void checkLocalAi()}
+                        className="min-h-8 rounded-full border border-ink px-3 text-xs font-medium"
+                      >
+                        {t("checkAgain")}
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
+
+              {localAi?.running ? (
+                <div
+                  data-testid="ollama-installer"
+                  className="mt-3 rounded-field border border-line p-3.5"
+                >
+                  <p className="text-sm font-medium">{t("installLocalTitle")}</p>
+                  <p className="mt-0.5 text-xs text-muted">{t("installLocalSub")}</p>
+                  <ul className="mt-3 divide-y divide-line border-t border-line">
+                    {RECOMMENDED_OLLAMA_MODELS.map((item) => {
+                      const installed = isModelInstalled(localAi.models, item.id);
+                      const isPulling = pullingModel === item.id;
+                      return (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-medium">{item.id}</span>
+                            <span
+                              className={"rounded-full border px-2 py-0.5 text-[11px] " + (item.tag === "recommended" ? "border-ink text-ink" : "border-line text-muted")}
+                            >
+                              {item.tag === "recommended" ? t("recommended") : t("lightOption")}
+                            </span>
+                          </div>
+                          {installed ? (
+                            <span className="rounded-full border border-line px-2.5 py-0.5 text-xs text-muted">
+                              {t("modelInstalled")}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={Boolean(pullingModel)}
+                              onClick={() => void pullLocalModel(item.id)}
+                              className="min-h-8 rounded-full bg-ink px-3.5 text-xs font-medium text-white disabled:opacity-50"
+                            >
+                              {isPulling
+                                ? t("downloadingModel", { model: item.id })
+                                : t("downloadModel", { model: item.id })}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (customModel.trim()) void pullLocalModel(customModel);
+                    }}
+                    className="mt-3 flex items-center gap-2 border-t border-line pt-3"
+                  >
+                    <input
+                      type="text"
+                      value={customModel}
+                      onChange={(e) => setCustomModel(e.target.value)}
+                      placeholder={t("customModelPlaceholder")}
+                      disabled={Boolean(pullingModel)}
+                      className="min-h-9 min-w-0 flex-1 rounded-field border border-line bg-paper px-3 font-mono text-xs outline-none focus:border-ink disabled:opacity-50"
+                    />
+                    <button
+                      type="submit"
+                      disabled={Boolean(pullingModel) || !customModel.trim()}
+                      className="min-h-9 rounded-full border border-ink px-3.5 text-xs font-medium disabled:opacity-40"
+                    >
+                      {t("downloadCustom")}
+                    </button>
+                  </form>
+
+                  {pullingModel ? (
+                    <div className="mt-3 rounded-field bg-soft p-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-medium">
+                          {t("downloadingModel", { model: pullingModel })}
+                          {pullStatus ? " · " + pullStatus : ""}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {pullPercent !== null ? <span className="font-mono">{pullPercent}%</span> : null}
+                          <button
+                            type="button"
+                            onClick={cancelPull}
+                            className="text-xs text-muted underline hover:text-ink"
+                          >
+                            {t("cancelDownload")}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full border border-line bg-paper">
+                        <div
+                          className="h-full bg-ink transition-all"
+                          style={{ width: (pullPercent ?? 10) + "%" }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {pullMessage ? <p className="mt-2.5 text-xs font-medium text-ink">{pullMessage}</p> : null}
+                  {pullError ? <p className="mt-2.5 text-xs text-ink">{pullError}</p> : null}
+                </div>
+              ) : null}
 
               {choices.length > 0 ? (
                 <ul className="mt-4 divide-y divide-line border-t border-line">
