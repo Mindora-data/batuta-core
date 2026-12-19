@@ -158,7 +158,7 @@ async function runOrchestraMode(
 
   try {
     const initialFiles = toProjectFiles(task);
-    const initialNames = new Set(initialFiles.map((f) => f.name));
+    const initialContentByName = new Map(initialFiles.map((f) => [f.name, f.content]));
     const output = await runOrchestration({
       userMessage: task.prompt,
       files: initialFiles,
@@ -171,11 +171,11 @@ async function runOrchestraMode(
       reviewer: reviewerDef,
     });
     const latencyMs = Math.round(performance.now() - started);
-    const createdFilesText = output.files
-      .filter((f) => !initialNames.has(f.name))
+    const changedFilesText = output.files
+      .filter((f) => initialContentByName.get(f.name) !== f.content)
       .map((f) => f.content)
       .join("\n\n");
-    const combinedOutput = [output.message, createdFilesText].filter(Boolean).join("\n\n");
+    const combinedOutput = [output.message, changedFilesText].filter(Boolean).join("\n\n");
     const evaluation = evaluateBenchmarkOutput(task, combinedOutput);
     return {
       taskId: task.id,
