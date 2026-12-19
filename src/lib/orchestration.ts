@@ -1134,7 +1134,8 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
   const messages: ModelMessage[] = [{ role: "system", content: buildLeaderSystem(input.leader, enabled, locale, instructions, maxSteps) }];
   if (packed.summary) appendChat(messages, "user", packed.summary);
   for (const turn of packed.recent) appendChat(messages, turn.role === "user" ? "user" : "assistant", turn.content);
-  appendChat(messages, "user", buildInitialUserContent(input.userMessage, files, locale, Boolean(input.githubRepo)));
+  const hasHistory = Boolean(packed.summary) || packed.recent.length > 0;
+  appendChat(messages, "user", hasHistory ? input.userMessage : buildInitialUserContent(input.userMessage, files, locale, Boolean(input.githubRepo)));
 
   let steps = 0;
   let rounds = 0;
