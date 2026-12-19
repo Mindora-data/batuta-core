@@ -48,15 +48,31 @@ const CODE_AND_DATA = new Set([
 export function isVerifiableWrite(name: string, content: string): boolean {
   const ext = extensionOf(name);
   if (CODE_AND_DATA.has(ext)) return true;
-  if (/\x60\x60\x60/.test(content)) return true;
-  if (/^\s*\|.+\|\s*$/m.test(content) && /^\s*\|?\s*:?-{3,}/m.test(content)) return true;
-  const figures = content.match(/\d[\d.,]*/g) ?? [];
-  return figures.length >= 5;
+  return isVerifiableAnswer(content);
+}
+
+/**
+ * True when a chat deliverable (no file written) contains structured, checkable content:
+ * code blocks, Markdown tables, multiple section headings, or concrete figures/comparisons.
+ * Short prose replies ("Done.", "Hello!") return false so we never waste a review pass.
+ */
+export function isVerifiableAnswer(content: string): boolean {
+  const trimmed = content.trim();
+  if (!trimmed) return false;
+  if (/\x60\x60\x60/.test(trimmed)) return true;
+  if (/^\s*\|.+\|\s*$/m.test(trimmed) && /^\s*\|?\s*:?-{3,}/m.test(trimmed)) return true;
+  const headings = trimmed.match(/^#{1,4}\s+\S/gm) ?? [];
+  if (headings.length >= 2) return true;
+  const figures = trimmed.match(/\d[\d.,]*/g) ?? [];
+  if (figures.length >= 5) return true;
+  const listItems = trimmed.match(/^\s*(?:[-*•]|\d+[.)])\s+\S/gm) ?? [];
+  return listItems.length >= 2 && figures.length >= 2;
 }
 
 /* ------------------------------ the reviewer's answer ------------------------------ */
 
-export function reviewPrompt(locale: Locale, goal: string, attached: string): string {
+export function reviewPrompt(locale: Locale, goal: string, attached: string, draftAnswer?: string): string {
+  const answer = draftAnswer?.trim() ?? "";
   if (locale === "en") {
     return [
       "Goal:",
@@ -64,12 +80,13 @@ export function reviewPrompt(locale: Locale, goal: string, attached: string): st
       "",
       "Files:",
       attached || "(none)",
+      ...(answer ? ["", "Proposed answer:", answer] : []),
       "",
-      "Check the result against the goal. Reply in exactly one of these two ways:",
-      "1) The single word OK, if it does the job.",
-      "2) A list of at most " + MAX_REVIEW_FAULTS + " concrete faults, one per line starting with '- '. Each fault is something that is wrong or missing and that can be fixed.",
-      "Do not write a report, praise, style or naming suggestions, or optional ideas. Do not rewrite the file.",
-      "Judge only what the files say. How the work was done (who did it, whether it was delegated, which files were read) is not a fault.",
+      "Check the result against the goal and source files. Reply in exactly one of these two ways:",
+      "1) The single word OK, if all required facts, numbers, names, dates, sections/headings, and format are present and accurate.",
+      "2) A list of at most " + MAX_REVIEW_FAULTS + " concrete faults, one per line starting with '- '. List ONLY clear factual errors, wrong/missing numbers, dates, names, or required sections/format, or a meta-summary that omits the requested content.",
+      "Never flag harmless wording, column-header names, or style preferences. Do not write a report, praise, or optional ideas. Do not rewrite the file or full answer.",
+      "Judge only the content against the goal and source files. How the work was done (who did it, whether it was delegated, which files were read) is not a fault.",
     ].join("\n");
   }
   return [
@@ -78,12 +95,13 @@ export function reviewPrompt(locale: Locale, goal: string, attached: string): st
     "",
     "Archivos:",
     attached || "(ninguno)",
+    ...(answer ? ["", "Respuesta propuesta:", answer] : []),
     "",
-    "Compara el resultado con el objetivo. Responde exactamente de una de estas dos formas:",
-    "1) La palabra OK, si cumple.",
-    "2) Una lista de como máximo " + MAX_REVIEW_FAULTS + " fallos concretos, uno por línea empezando por '- '. Cada fallo es algo que está mal o falta y que se puede arreglar.",
-    "Nada de informes, elogios, sugerencias de estilo o de nombres, ni ideas opcionales. No reescribas el archivo.",
-    "Juzga solo lo que dicen los archivos. Cómo se hizo el trabajo (quién lo hizo, si se delegó o qué archivos se leyeron) no es un fallo.",
+    "Compara el resultado con el objetivo y los archivos fuente. Responde exactamente de una de estas dos formas:",
+    "1) La palabra OK, si todos los datos, cifras, nombres, fechas, secciones/títulos y formato pedidos están presentes y son correctos.",
+    "2) Una lista de como máximo " + MAX_REVIEW_FAULTS + " fallos concretos, uno por línea empezando por '- '. Lista SOLO errores factuales claros, cifras/fechas/nombres/secciones omitidos o incorrectos, formato distinto al pedido o un meta-resumen que omita el contenido pedido.",
+    "No señales preferencias de redacción, nombres de columnas ni estilo. Nada de informes, elogios ni ideas opcionales. No reescribas el archivo ni la respuesta completa.",
+    "Juzga solo el contenido frente al objetivo y los archivos fuente. Cómo se hizo el trabajo (quién lo hizo, si se delegó o qué archivos se leyeron) no es un fallo.",
   ].join("\n");
 }
 
@@ -118,20 +136,23 @@ export type FaultsParse = { status: "ok" } | { status: "faults"; faults: string[
  * Anything else is read as a short fault list. Empty output is unclear, never an approval.
  */
 export function parseReviewAnswer(text: string): FaultsParse {
-  const clean = text.trim();
+  const clean = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   if (!clean) return { status: "unclear" };
   const lines = clean.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (lines.length === 1 && /^(ok|okay|vale|bien|listo|good|approved)[.!]?$/i.test(lines[0] ?? "")) return { status: "ok" };
-  // Small local models approve in many ways ("**OK**", "Cumple.", "Sin fallos", "No faults found"). A clear approval with no fault list is OK.
-  const first = (lines[0] ?? "").replace(/[*_`"'«»]/g, "").trim();
+  // Small local models approve in many ways ("**OK**", "Verdict: OK", "Cumple.", "Sin fallos", "No faults found"). A clear approval with no fault list is OK.
+  const first = (lines[0] ?? "")
+    .replace(/[*_`"'«»]/g, "")
+    .replace(/^(?:verdict|result|review|revisión|resultado)\s*:\s*/i, "")
+    .trim();
   const hasList = lines.some((line) => /^(?:[-*•]|\d+[.)])\s/.test(line));
   if (!hasList && APPROVAL.test(first)) return { status: "ok" };
-  if (/^(ok|okay|vale)\b[.!:,]?$/i.test(lines[0] ?? "") && lines.length > 1 && lines.slice(1).every((line) => !/^(?:[-*•]|\d+[.)])\s/.test(line))) {
+  if (/^(ok|okay|vale)\b[.!:,]?$/i.test(first) && lines.length > 1 && lines.slice(1).every((line) => !/^(?:[-*•]|\d+[.)])\s/.test(line))) {
     // "OK" followed only by prose: the reviewer approved and then chatted. Do not start another pass for it.
     return { status: "ok" };
   }
   // A leading "OK" before a bulleted list is not a fault.
-  const body = /^(ok|okay|vale)\b[.!:,]?$/i.test(lines[0] ?? "") ? lines.slice(1).join("\n") : clean;
+  const body = /^(ok|okay|vale)\b[.!:,]?$/i.test(first) ? lines.slice(1).join("\n") : clean;
   const faults = limitFaults(body);
   return faults.length ? { status: "faults", faults } : { status: "unclear" };
 }
