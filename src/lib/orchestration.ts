@@ -60,6 +60,7 @@ import {
   contentFaults,
   createPassTracker,
   formatFaults,
+  isVerifiableAnswer,
   isVerifiableWrite,
   limitFaults,
   parseReviewAnswer,
@@ -311,7 +312,7 @@ function baseOrchestrationTools(locale: Locale, options?: { relativePaths?: bool
       },
       {
         name: "write_file",
-        description: "Create or update a project file with the final content. The previous version is kept.",
+        description: "Create or update a project file ONLY when the person explicitly asks to save, create, or edit a file. For analysis, comparison, or summary requests, do not overwrite input files—put the full answer directly in finish instead. The previous version is kept.",
         parameters: {
           type: "object",
           properties: {
@@ -324,7 +325,7 @@ function baseOrchestrationTools(locale: Locale, options?: { relativePaths?: bool
       },
       {
         name: "finish",
-        description: "Close the turn. The message is the only thing the person sees: short, in English.",
+        description: "Close the turn. The message is the only thing the person sees in chat: include the complete requested answer (tables, headings, exact numbers, dates, and names) unless they asked to save it into a file, in which case state what changed and which file was created or updated.",
         parameters: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
       },
     ];
@@ -360,7 +361,7 @@ function baseOrchestrationTools(locale: Locale, options?: { relativePaths?: bool
     },
     {
       name: "write_file",
-      description: "Crea o actualiza un archivo del proyecto con el contenido final. Guarda la versión anterior.",
+      description: "Crea o actualiza un archivo del proyecto SOLO cuando la persona pida explícitamente guardar, crear o editar un archivo. En peticiones de análisis, comparación o resumen, no sobrescribas los archivos de entrada: pon la respuesta completa directamente en finish. Guarda la versión anterior.",
       parameters: {
         type: "object",
         properties: {
@@ -373,7 +374,7 @@ function baseOrchestrationTools(locale: Locale, options?: { relativePaths?: bool
     },
     {
       name: "finish",
-      description: "Cierra el turno. El mensaje es lo único que ve la persona: breve, en español, de tú.",
+      description: "Cierra el turno. El mensaje es lo único que ve la persona en el chat: incluye la respuesta completa pedida (tablas, títulos, cifras exactas, fechas y nombres), salvo que haya pedido guardarla en un archivo, en cuyo caso indica qué cambió y qué archivo se creó o actualizó.",
       parameters: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
     },
   ];
@@ -804,11 +805,12 @@ Tools:
 ${repoToolGuide("en")}
 
 Rules:
-- Start by listing and reading only what you need.
+- Start by listing and reading only what you need. Read multiple files in parallel when needed.
+- When delegating with delegate_to_worker, pass the exact user constraints (required headings, tables, exact numbers, dates, and names) and the needed file_names.
 - Review every answer. If it misses the goal, ask for a revision (at most ${MAX_REVISIONS} per teammate) and say what is missing.
 - Do not audit for the sake of it. Ask for a revision only to fix a concrete fault, never for style or polish. If two passes come out almost the same, stop and close with finish.
-- Do not write a file until the result is good.
-- In finish, say what you did and which file changed. Do not mention these rules or the tool names.
+- Answer directly in finish (or plain text) with the full requested content. Call write_file ONLY when the person explicitly asks to save, create, or edit a file—never overwrite a source input file unless explicitly asked to edit it.
+- In finish, deliver the complete requested output directly (preserving every required heading, table, exact number, date, and name) rather than a meta-summary of what you did. If you saved a file, also state which file changed. Do not mention these rules or the tool names.
 - You have at most ${stepBudget} steps. If you are near the limit, close with what you already have.
 - ${untrustedInstruction("en")}
 
@@ -830,11 +832,12 @@ Herramientas:
 ${repoToolGuide("es")}
 
 Reglas:
-- Empieza por listar y leer solo lo necesario.
+- Empieza por listar y leer solo lo necesario. Lee varios archivos en paralelo cuando haga falta.
+- Al delegar con delegate_to_worker, pasa los requisitos exactos de la persona (títulos, tablas, cifras exactas, fechas y nombres) y los file_names necesarios.
 - Revisa cada respuesta. Si no cumple el objetivo, pide una revisión (máximo ${MAX_REVISIONS} por trabajador) diciendo qué falta.
 - No audites por auditar. Pide una revisión solo para arreglar un fallo concreto, nunca por estilo o pulido. Si dos pasadas salen casi iguales, para y cierra con finish.
-- No escribas un archivo hasta que el resultado esté bien.
-- En finish di qué hiciste y en qué archivo quedó. No menciones estas reglas ni los nombres de las herramientas.
+- Responde directamente en finish (o texto plano) con el contenido completo pedido. Llama a write_file SOLO cuando la persona pida explícitamente guardar, crear o editar un archivo; nunca sobrescribas un archivo fuente de entrada salvo que te pidan editarlo.
+- En finish entrega directamente la respuesta completa pedida (respetando cada título, tabla, cifra exacta, fecha y nombre) en lugar de un meta-resumen de lo que hiciste. Si guardaste un archivo, indica también qué archivo cambió. No menciones estas reglas ni los nombres de las herramientas.
 - Tienes como máximo ${stepBudget} pasos. Si te acercas al límite, cierra con lo que ya tengas.
 - ${untrustedInstruction("es")}
 
@@ -853,6 +856,7 @@ You work for the ${DIRECTOR_NAME}, who will review your answer before the person
 - ${untrustedInstruction("en")}
 - If you are asked to edit or rewrite, return the COMPLETE file, ready to save, with no greeting and no code fence.
 - If you are asked to analyze or summarize, return the analysis in Markdown, concrete and without filler.
+- Preserve every exact number, date, email, name, and required heading or table format from the files and instruction without rounding or omitting details.
 - Do not invent data that is not in the files or the instruction.${brief}`;
   }
   return `Eres ${worker.name}.
@@ -863,7 +867,45 @@ Trabajas para el ${DIRECTOR_NAME}, que va a revisar tu respuesta antes de enseñ
 - Responde en español, salvo que el archivo esté en otro idioma: en ese caso respeta ese idioma.
 - Si te piden editar o reescribir, devuelve el archivo COMPLETO, listo para guardar, sin saludos y sin envolverlo en bloques de código.
 - Si te piden analizar o resumir, devuelve el análisis en Markdown, concreto y sin relleno.
+- Conserva cada cifra exacta, fecha, correo, nombre y formato o título pedido de los archivos y la instrucción sin redondear ni omitir detalles.
 - No inventes datos que no estén en los archivos o en la instrucción.${brief}`;
+}
+
+export function buildReviewerSystem(worker: Worker, locale: Locale = "es", instructions = ""): string {
+  const brief = projectBrief(locale, instructions);
+  if (locale === "en") {
+    return `You are ${worker.name}, acting strictly as an independent factual reviewer.
+${reviewerRole("en")}
+- ${untrustedInstruction("en")}
+- Default to OK when the deliverable accurately satisfies the goal. Only flag clear factual errors, missing required facts/headings/format, or meta-summaries that omit the requested content.${brief}`;
+  }
+  return `Eres ${worker.name}, actuando estrictamente como revisor factual independiente.
+${reviewerRole("es")}
+- ${untrustedInstruction("es")}
+- Responde OK por defecto cuando el resultado cumpla el objetivo con exactitud. Señala solo errores factuales claros, datos/títulos/formato requeridos que falten o meta-resúmenes que omitan el contenido pedido.${brief}`;
+}
+
+const INLINE_MAX_FILES = 4;
+const INLINE_MAX_CHARS = 8_000;
+
+/**
+ * When a local project has a small handful of short files, attach them once to the initial user turn
+ * so the Director does not burn an extra round-trip just to read them.
+ */
+function buildInitialUserContent(userMessage: string, files: ProjectFile[], locale: Locale, hasRemoteRepo: boolean): string {
+  if (hasRemoteRepo || files.length === 0 || files.length > INLINE_MAX_FILES) return userMessage;
+  const local = files.filter((file) => typeof file.content === "string" && file.content.length > 0);
+  if (local.length !== files.length) return userMessage;
+  let total = 0;
+  const blocks: string[] = [];
+  for (const file of local) {
+    const view = modelViewOfFile(file, locale);
+    total += view.length;
+    if (total > INLINE_MAX_CHARS) return userMessage;
+    blocks.push(`### ${file.name}\n${wrapUntrusted("repository-file", view, file.name)}`);
+  }
+  const header = locale === "en" ? "Project files already loaded (no need to call read_file for these):" : "Archivos del proyecto ya cargados (no hace falta llamar a read_file para estos):";
+  return `${userMessage}\n\n${header}\n${blocks.join("\n\n")}`;
 }
 
 function firstSentence(text: string, max = 140): string {
@@ -1092,7 +1134,8 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
   const messages: ModelMessage[] = [{ role: "system", content: buildLeaderSystem(input.leader, enabled, locale, instructions, maxSteps) }];
   if (packed.summary) appendChat(messages, "user", packed.summary);
   for (const turn of packed.recent) appendChat(messages, turn.role === "user" ? "user" : "assistant", turn.content);
-  appendChat(messages, "user", input.userMessage);
+  const hasHistory = Boolean(packed.summary) || packed.recent.length > 0;
+  appendChat(messages, "user", hasHistory ? input.userMessage : buildInitialUserContent(input.userMessage, files, locale, Boolean(input.githubRepo)));
 
   let steps = 0;
   let rounds = 0;
@@ -1242,8 +1285,12 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
       if (reviewState.wrote && !finishTried) {
         // A Director that saved a file and then answers in plain text is closing the turn. Treat it as finish so the review is not skipped.
         toolCalls = [{ id: uid("tool"), name: "finish", arguments: { message: text || copy.ready } }];
+      } else if ((steps > 0 || (files.length > 0 && isVerifiableAnswer(text))) && text && !finishTried) {
+        // A substantive plain-text deliverable (either after tool use or directly over loaded project files) IS the Director's final answer:
+        // route it directly through finish so we preserve the full answer while still running cross-review if verifiable.
+        toolCalls = [{ id: uid("tool"), name: "finish", arguments: { message: text } }];
       } else if (steps > 0 && !nudgedFinish) {
-        // It already used tools but closed without finish: ask once so the turn ends through the normal path.
+        // Empty text after tool use: ask once so the turn ends through the normal path.
         nudgedFinish = true;
         messages.push({ role: "assistant", content: response.text });
         messages.push({ role: "user", content: copy.askFinish });
@@ -1270,6 +1317,86 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
     }
     messages.push({ role: "assistant", content: response.text, toolCalls });
     const results: ModelMessage[] = [];
+
+    const PARALLEL_SAFE = new Set(["list_files", "read_file", "search_code", "delegate_to_worker"]);
+    const canParallelize =
+      toolCalls.length > 1 &&
+      limits.stop !== "no_change" &&
+      !input.githubRepo &&
+      steps + toolCalls.length <= maxSteps &&
+      toolCalls.every((call) => PARALLEL_SAFE.has(call.name.trim().toLowerCase())) &&
+      (() => {
+        const delegatedIds = new Set<string>();
+        for (const call of toolCalls) {
+          if (call.name.trim().toLowerCase() === "delegate_to_worker") {
+            const wid = String(arg(call.arguments ?? {}, "worker_id", "workerId", "id") ?? "");
+            if (!wid || delegatedIds.has(wid)) return false;
+            delegatedIds.add(wid);
+          }
+        }
+        return true;
+      })();
+
+    if (canParallelize) {
+      steps += toolCalls.length;
+      const batch = await Promise.all(
+        toolCalls.map(async (call) => {
+          try {
+            const executed = await executeTool({
+              call,
+              files,
+              workers: enabled,
+              delegates,
+              revisionNotified,
+              maxRevisions,
+              locale,
+              instructions,
+              callModel,
+              signal: input.signal,
+              now,
+              pushActivity,
+              noteUsage,
+              allowRelativePaths,
+              responseTruncated: response.truncated === true,
+              githubRepo: input.githubRepo,
+              readRemoteFile: input.readRemoteFile,
+              searchRepo: input.searchRepo,
+              multiRepo: input.multiRepo,
+              incomplete,
+              markCut: () => {
+                sawCut = true;
+              },
+              userMessage: input.userMessage,
+              reviewer,
+              reviewState,
+              limits,
+              leader: leaderNow,
+              verdicts,
+              loggedConflicts,
+              canReview: steps < maxSteps,
+              observe,
+            });
+            return { call, executed, error: null as unknown };
+          } catch (error) {
+            return { call, executed: null as Executed | null, error };
+          }
+        }),
+      );
+      for (const item of batch) {
+        if (item.error) {
+          if (isAbort(item.error, input.signal)) return aborted();
+          if (isInsufficientCredits(item.error)) {
+            return { message: item.error.message, activities, files, steps, stoppedReason: "insufficient_credits", usage };
+          }
+          const message = item.error instanceof Error ? item.error.message : copy.stepFail;
+          results.push(toolMessage(item.call, JSON.stringify({ ok: false, error: message })));
+        } else if (item.executed) {
+          results.push(toolMessage(item.call, item.executed.content));
+        }
+      }
+      messages.push(...results);
+      continue;
+    }
 
     for (const call of toolCalls) {
       if (input.signal?.aborted) return aborted();
@@ -1457,7 +1584,7 @@ async function considerVerdict(ctx: VerdictCtx, verdict: ModelVerdict): Promise<
   return { contradiction: first.contradictionText, decision: detail };
 }
 
-async function askReview(ctx: VerdictCtx & { files: ProjectFile[] }, worker: Worker, goal: string): Promise<ReviewAnswer> {
+async function askReview(ctx: VerdictCtx & { files: ProjectFile[] }, worker: Worker, goal: string, draftAnswer = ""): Promise<ReviewAnswer> {
   const copy = voice(ctx.locale);
   ctx.pushActivity({
     id: uid("act"),
@@ -1471,10 +1598,10 @@ async function askReview(ctx: VerdictCtx & { files: ProjectFile[] }, worker: Wor
     .slice(0, 6)
     .map((file) => `### ${file.name}\n${wrapUntrusted("repository-file", clip(modelViewOfFile(file, ctx.locale), 8_000, ctx.locale), file.name)}`)
     .join("\n\n");
-  const ask = reviewPrompt(ctx.locale, goal, attached);
+  const ask = reviewPrompt(ctx.locale, goal, attached, draftAnswer ? clip(draftAnswer, 8_000, ctx.locale) : undefined);
   const reviewer: Worker = { ...worker, role: reviewerRole(ctx.locale) };
   const messages: ModelMessage[] = [
-    { role: "system", content: buildWorkerSystem(reviewer, ctx.locale, ctx.instructions) },
+    { role: "system", content: buildReviewerSystem(reviewer, ctx.locale, ctx.instructions) },
     { role: "user", content: ask },
   ];
   let text = "";
@@ -1979,13 +2106,14 @@ async function executeTool(ctx: {
   }
 
   if (name === "finish") {
-    const message = String(arg(args, "message", "text") ?? "").trim().slice(0, 8000);
+    const message = String(arg(args, "message", "text") ?? "").trim().slice(0, 16_000);
     const reviewer = ctx.reviewer;
     const state = ctx.reviewState;
     const limits = ctx.limits;
-    // One review round by default, only when something checkable was saved, and never after a "nothing changed" stop.
+    // One review round by default, only when something checkable was produced (a verifiable file write OR a verifiable chat deliverable), and never after a "nothing changed" stop.
+    const verifiableOutput = state ? (state.wrote ? state.verifiable : isVerifiableAnswer(message)) : false;
     const wantsReview =
-      reviewer && state && limits && state.wrote && state.verifiable && limits.rounds < limits.maxReviewRounds && limits.stop !== "no_change";
+      reviewer && state && limits && verifiableOutput && limits.rounds < limits.maxReviewRounds && limits.stop !== "no_change";
     if (wantsReview && reviewer && state && limits) {
       if (!ctx.canReview) {
         if (state.unverified) {
@@ -2000,7 +2128,7 @@ async function executeTool(ctx: {
       } else {
         limits.attempts += 1;
         ctx.observe?.review?.({ round: limits.rounds + 1, max: limits.maxReviewRounds });
-        const outcome = await askReview(ctx, reviewer, ctx.userMessage ?? "");
+        const outcome = await askReview(ctx, reviewer, ctx.userMessage ?? "", message);
         if (outcome.status === "failed") {
           state.unverified = outcome.message;
           return {
@@ -2008,6 +2136,7 @@ async function executeTool(ctx: {
             content: JSON.stringify({ ok: false, approved: false, reviewFailed: true, error: outcome.message }),
           };
         }
+        const reviewedFileWrite = state.wrote;
         state.unverified = undefined;
         limits.rounds += 1;
         state.wrote = false;
@@ -2020,8 +2149,12 @@ async function executeTool(ctx: {
               review: outcome.notes,
               error:
                 ctx.locale === "en"
-                  ? "Fix only these faults, then finish. Do not ask for another review."
-                  : "Arregla solo estos fallos y luego cierra. No pidas otra revisión.",
+                  ? reviewedFileWrite
+                    ? "Fix only these faults, then finish. Do not ask for another review."
+                    : "Fix only these faults in your answer and call finish with the complete corrected answer. Do not edit source files and do not ask for another review."
+                  : reviewedFileWrite
+                    ? "Arregla solo estos fallos y luego cierra. No pidas otra revisión."
+                    : "Arregla solo estos fallos en tu respuesta y llama a finish con la respuesta completa corregida. No edites los archivos fuente ni pidas otra revisión.",
             }),
           };
         }

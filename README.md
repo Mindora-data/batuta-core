@@ -58,6 +58,28 @@ npm run benchmark -- --out benchmarks/results
 npm run benchmark -- --task factual-extraction --director qwen3.5:9b --worker gemma4:e4b
 ```
 
+### Local benchmark results (CPU-only Ollama)
+
+Measured on an 8-core Intel Xeon Linux host (15 GB RAM, CPU-only, Ollama `0.40.24`, default `OLLAMA_REASONING_EFFORT=none`) across all 3 tasks (14 automated rubric checks total):
+
+```bash
+npm run benchmark -- --director qwen3.5:4b --worker gemma4:e4b --reviewer gemma4:e4b
+```
+
+| Mode | Models | Rubric Passed | Pass Rate | Avg Latency | Total Tokens |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Single model | `qwen3.5:4b` | 13/14 | 92.9% | 12.1 s | 1,079 |
+| Batuta orchestra (baseline, pre-tuning) | `qwen3.5:4b` → `qwen3.5:4b` → `qwen3.5:4b` | 3/14 | 21.4% | 41.0 s | 23,584 |
+| Batuta orchestra (tuned, same-model) | `qwen3.5:4b` → `qwen3.5:4b` → `qwen3.5:4b` | **14/14** | **100%** | 50.5 s | 18,752 |
+| Batuta orchestra (tuned, multi-model) | `qwen3.5:4b` → `gemma4:e4b` → `gemma4:e4b` | **14/14** | **100%** | **36.1 s** | **16,052** |
+
+Per-task breakdown (`qwen3.5:4b` single vs. `qwen3.5:4b` + `gemma4:e4b` orchestra):
+- `factual-extraction`: Single **4/5 (80%)** vs. Orchestra **5/5 (100%)**
+- `multi-file-consistency`: Single **4/4 (100%)** vs. Orchestra **4/4 (100%)**
+- `structured-summary`: Single **5/5 (100%)** vs. Orchestra **5/5 (100%)**
+
+Key tuning changes behind the jump from 21.4% to 100%: preserving substantive Director deliverables directly instead of nudging into meta-summaries, extending second-model cross-review to verifiable chat answers (with a dedicated reviewer system prompt and the proposed answer attached), inlining small local project files on turn 1, and parallelizing independent read/delegation tool calls.
+
 ## Architecture
 
 - `src/lib/orchestration.ts` — Core orchestration loop (Director planning, tool calls, worker delegation, file writes with versioning, second-model cross-review, partial answers on step limits).
