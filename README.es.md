@@ -58,6 +58,19 @@ npm run benchmark -- --out benchmarks/results
 npm run benchmark -- --task factual-extraction --director qwen3.5:9b --worker gemma4:e4b
 ```
 
+## Privacidad y flujo de datos
+
+**Modo local (Batuta Core + Ollama)**
+- 100 % en tu equipo: tus archivos y prompts no salen de tu ordenador.
+- Batuta Core habla con Ollama solo por loopback (`127.0.0.1` / `localhost:11434`).
+- Cero telemetría: sin analítica ni llamadas a servidores externos.
+- Código Apache-2.0: cada llamada de red se puede auditar en este repositorio.
+
+**Claves de API remotas opcionales / web alojada ([batuta.mindoralabs.net](https://batuta.mindoralabs.net))**
+- Si añades una clave de un proveedor en la nube (OpenAI, Anthropic, Google, xAI…), solo se envía el contenido necesario para ese encargo a las APIs de los proveedores que actives explícitamente.
+- En la web alojada, los archivos son privados por usuario en Supabase Europa (`eu-west-1`) con Row Level Security forzado y sin acceso anónimo.
+- Nunca se hacen públicos por defecto; solo si tú decides publicar una web generada.
+
 ## Comprobaciones
 
 ```bash

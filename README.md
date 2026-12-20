@@ -80,6 +80,19 @@ Per-task breakdown (`qwen3.5:4b` single vs. `qwen3.5:4b` + `gemma4:e4b` orchestr
 
 Key tuning changes behind the jump from 21.4% to 100%: preserving substantive Director deliverables directly instead of nudging into meta-summaries, extending second-model cross-review to verifiable chat answers (with a dedicated reviewer system prompt and the proposed answer attached), inlining small local project files on turn 1, and parallelizing independent read/delegation tool calls.
 
+## Privacy & data flow
+
+**Local mode (Batuta Core + Ollama)**
+- 100% on-device: your files and prompts stay on your computer.
+- Batuta Core talks to Ollama on loopback only (`127.0.0.1` / `localhost:11434`).
+- Zero telemetry: no analytics and no calls to external servers.
+- Apache-2.0 source: every network call is auditable in this repo.
+
+**Optional remote API keys / hosted web ([batuta.mindoralabs.net](https://batuta.mindoralabs.net))**
+- If you add a cloud provider key (OpenAI, Anthropic, Google, xAI…), only the content needed for that task is sent to the provider APIs you explicitly enable.
+- On the hosted web app, files stay private per user in Supabase EU (`eu-west-1`) with forced Row Level Security and no anonymous access.
+- Files are never made public by default; only if you choose to publish a generated website yourself.
+
 ## Architecture
 
 - `src/lib/orchestration.ts` — Core orchestration loop (Director planning, tool calls, worker delegation, file writes with versioning, second-model cross-review, partial answers on step limits).
