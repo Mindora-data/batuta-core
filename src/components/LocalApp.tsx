@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { GuidedDialog, type GuidedView } from "@/components/GuidedDialog";
+import { VerificationReportDialog } from "@/components/VerificationReportDialog";
+import { scanCitations } from "@/lib/citations";
+import { buildContinueGuidancePrompt, mergeRules, templateText, type ProjectTemplate, type RuleMergeMode } from "@/lib/guided";
 import { LanguageProvider, LanguageSwitch, useI18n } from "@/components/language";
 import { MarkdownView } from "@/components/Markdown";
 import { IconArrowUp, IconChat, IconFiles, IconSetup } from "@/components/icons";
@@ -14,6 +18,7 @@ import { applyFileWrite, historyFromChat, reviewerFor, runOrchestration, trimCon
 import { bundlePreview, preferredHtml } from "@/lib/preview";
 import { isUncheckedResult } from "@/lib/review-note";
 import type { Activity, CatalogProviderId, CompletionResult, ModelCaller, ProjectFile, ServerKeyFlags, Worker } from "@/lib/types";
+import type { MessageKey } from "@/lib/i18n";
 import { buildZip } from "@/lib/zip";
 
 type TabId = "chat" | "files" | "settings";
@@ -37,6 +42,38 @@ type LocalChatMessage = {
 
 const STORAGE_KEYS = "batuta:core:keys";
 const STORAGE_STATE = "batuta:core:state";
+/** «Fuentes citadas»: project files named in an answer, each opens the file in the Files tab. */
+function CitedSources({ text, files, onOpen }: { text: string; files: ProjectFile[]; onOpen: (name: string) => void }) {
+  const { t } = useI18n();
+  const scan = useMemo(() => scanCitations(text, files), [text, files]);
+  if (scan.cited.length === 0 && scan.missing.length === 0) return null;
+  return (
+    <div data-testid="cited-sources" className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+      {scan.cited.length > 0 ? <span className="mr-0.5">{t("citedSources")}</span> : null}
+      {scan.cited.map((cited) => (
+        <button
+          key={cited.name}
+          type="button"
+          data-testid="cited-source"
+          data-file={cited.name}
+          aria-label={t("citedSourceOpen", { name: cited.name })}
+          title={t("citedSourceOpen", { name: cited.name })}
+          onClick={() => onOpen(cited.name)}
+          className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-line bg-paper px-3 text-[13px] text-ink transition-colors hover:border-ink"
+        >
+          <span className="truncate">{cited.name}</span>
+          {cited.hints.length > 0 ? <span className="shrink-0 text-muted">· {cited.hints.join(", ")}</span> : null}
+        </button>
+      ))}
+      {scan.missing.length > 0 ? (
+        <span data-testid="cited-missing" className="basis-full">
+          {t("citedMissing", { names: scan.missing.join(", ") })}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 const OPTIONAL_PROVIDERS: CatalogProviderId[] = ["openai", "anthropic", "gemini", "deepseek", "mistral", "groq", "openrouter"];
 
 function modelTag(model: string): "recommended" | "light" | undefined {
@@ -73,6 +110,10 @@ function LocalShell() {
   const [pullMessage, setPullMessage] = useState<string | null>(null);
   const [pullError, setPullError] = useState<string | null>(null);
   const [customModel, setCustomModel] = useState<string>("");
+  const [guidedView, setGuidedView] = useState<GuidedView | null>(null);
+  const [guidedNote, setGuidedNote] = useState<MessageKey | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const draftRef = useRef<HTMLTextAreaElement | null>(null);
 
   const checkLocalAi = useCallback(async () => {
     try {
@@ -282,10 +323,14 @@ function LocalShell() {
 
   async function handleSend(event: FormEvent) {
     event.preventDefault();
-    const text = draft.trim();
+    await sendText(draft.trim());
+  }
+
+  async function sendText(text: string, options: { keepDraft?: boolean } = {}) {
     if (!text || running || !director) return;
     setError(null);
-    setDraft("");
+    setGuidedNote(null);
+    if (!options.keepDraft) setDraft("");
     const userMsg: LocalChatMessage = { id: uid("m"), role: "user", content: text };
     const nextHistory = trimConversationHistory(historyFromChat(messages));
     setMessages((prev) => [...prev, userMsg]);
@@ -378,6 +423,72 @@ function LocalShell() {
   }
 
   const activeFile = files.find((f) => f.name === selectedFile) ?? files[0] ?? null;
+  const hasAnswer = messages.some((message) => message.role === "leader" && message.content.trim().length > 0);
+  const canSend = Boolean(director) && !running;
+
+  /** Puts a prepared request in the box so the person can review it. Keeps anything already typed, below it. */
+  function putInBox(text: string) {
+    setDraft((current) => (current.trim() && current.trim() !== text.trim() ? [text, current.trim()].join("\n\n") : text));
+    setGuidedNote(null);
+    window.requestAnimationFrame(() => {
+      const field = draftRef.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(text.length, text.length);
+    });
+  }
+
+  function noticeForRules(mode: RuleMergeMode, fromConstraints: boolean): MessageKey {
+    if (mode === "filled") return fromConstraints ? "guidedNoticeConstraints" : "guidedNoticeFilled";
+    if (mode === "appended") return "guidedNoticeAppended";
+    if (mode === "already") return "guidedNoticeAlready";
+    return "guidedNoticeBox";
+  }
+
+  /** Project instructions (Files tab) are this app's project rules. Existing text is never removed. */
+  function applyRules(rules: string | undefined, fromConstraints: boolean): MessageKey {
+    if (!rules?.trim()) return "guidedNoticeBox";
+    // Constraints from question 3 only fill empty instructions; templates append below existing ones.
+    if (fromConstraints && instructions.trim()) return "guidedNoticeBox";
+    const merged = mergeRules(instructions, rules);
+    if (merged.mode === "filled" || merged.mode === "appended") setInstructions(merged.text);
+    return noticeForRules(merged.mode, fromConstraints);
+  }
+
+  function onGuidedPrompt(prompt: string, options: { rules?: string; send: boolean; fromConstraints?: boolean }) {
+    const notice = applyRules(options.rules, Boolean(options.fromConstraints));
+    setGuidedView(null);
+    if (options.send && canSend) {
+      void sendText(prompt, { keepDraft: true });
+      return;
+    }
+    putInBox(prompt);
+    window.requestAnimationFrame(() => setGuidedNote(notice));
+  }
+
+  function onPickTemplate(template: ProjectTemplate) {
+    const notice = applyRules(templateText(template, "rules", locale), false);
+    setGuidedView(null);
+    putInBox(templateText(template, "prompt", locale));
+    window.requestAnimationFrame(() => setGuidedNote(notice));
+  }
+
+  /** Mid-conversation: ask the Director for next steps. Puts the request in the box when no AI is connected. */
+  function onContinueGuidance() {
+    if (running) return;
+    const text = buildContinueGuidancePrompt(locale);
+    if (!canSend) {
+      putInBox(text);
+      return;
+    }
+    void sendText(text, { keepDraft: true });
+  }
+
+  function openCitedFile(name: string) {
+    setSelectedFile(name);
+    setPreviewHtml(null);
+    setTab("files");
+  }
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
@@ -507,7 +618,7 @@ function LocalShell() {
               </div>
             ) : null}
 
-            {messages.length === 0 && activeChoices.length > 0 ? (
+            {messages.length === 0 ? (
               <div className="mx-auto my-10 max-w-xl text-center">
                 <h1 className="text-2xl font-medium tracking-tight sm:text-3xl">{t("emptyChatTitle")}</h1>
                 <p className="mt-3 text-sm leading-6 text-muted">{t("emptyChatSub")}</p>
@@ -516,6 +627,24 @@ function LocalShell() {
                     {t("directorTitle")}: <span className="font-medium text-ink">{director.label}</span>
                   </p>
                 ) : null}
+                <div data-testid="guided-entry" className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="guided-open-start"
+                    onClick={() => setGuidedView("guided")}
+                    className="inline-flex min-h-10 items-center rounded-full border border-line px-4 text-sm text-ink transition-colors hover:border-ink"
+                  >
+                    {t("guidedStartEntry")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="guided-open-templates"
+                    onClick={() => setGuidedView("templates")}
+                    className="inline-flex min-h-10 items-center rounded-full border border-line px-4 text-sm text-muted transition-colors hover:border-ink hover:text-ink"
+                  >
+                    {t("guidedTemplatesEntry")}
+                  </button>
+                </div>
               </div>
             ) : null}
 
@@ -535,7 +664,10 @@ function LocalShell() {
                     </ul>
                   ) : null}
                   {msg.role === "leader" ? (
-                    <MarkdownView source={msg.content} />
+                    <>
+                      <MarkdownView source={msg.content} />
+                      <CitedSources text={msg.content} files={files} onOpen={openCitedFile} />
+                    </>
                   ) : (
                     <p className="whitespace-pre-wrap text-sm leading-6">{msg.content}</p>
                   )}
@@ -555,9 +687,42 @@ function LocalShell() {
               {error ? <p className="rounded-field border border-ink px-3 py-2 text-sm">{error}</p> : null}
             </div>
 
-            <form onSubmit={(e) => void handleSend(e)} className="mt-6">
+            {messages.length > 0 ? (
+              <div data-testid="chat-actions" className="mt-4 flex flex-wrap items-center justify-end gap-3">
+                {hasAnswer ? (
+                  <button
+                    type="button"
+                    data-testid="report-open"
+                    aria-label={t("reportEntryLabel")}
+                    title={t("reportEntryLabel")}
+                    onClick={() => setReportOpen(true)}
+                    className="min-h-10 shrink-0 rounded-full border border-line px-3 text-sm text-ink hover:border-ink"
+                  >
+                    {t("reportEntry")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  data-testid="guided-open-continue"
+                  disabled={running}
+                  onClick={onContinueGuidance}
+                  className="min-h-10 text-sm text-muted underline decoration-line underline-offset-4 hover:text-ink hover:decoration-ink disabled:opacity-40"
+                >
+                  {t("guidedContinueEntry")}
+                </button>
+              </div>
+            ) : null}
+
+            {guidedNote ? (
+              <p role="status" data-testid="guided-notice" className="mt-2 px-1 text-sm leading-6 text-muted">
+                {t(guidedNote)}
+              </p>
+            ) : null}
+
+            <form onSubmit={(e) => void handleSend(e)} className="mt-3">
               <div className="rounded-box border border-ink bg-paper p-2">
                 <textarea
+                  ref={draftRef}
                   rows={3}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -990,6 +1155,27 @@ function LocalShell() {
           </div>
         ) : null}
       </main>
+
+      {reportOpen ? (
+        <VerificationReportDialog
+          input={{
+            projectName: "Batuta Core",
+            rules: instructions,
+            files: files.map((file) => ({ name: file.name })),
+            messages,
+          }}
+          onClose={() => setReportOpen(false)}
+        />
+      ) : null}
+      {guidedView ? (
+        <GuidedDialog
+          initialView={guidedView}
+          canSend={canSend}
+          onClose={() => setGuidedView(null)}
+          onUsePrompt={onGuidedPrompt}
+          onPickTemplate={onPickTemplate}
+        />
+      ) : null}
 
       <footer className="border-t border-line px-4 py-4 text-center text-xs text-muted">
         {t("openSourceFooter")} ·{" "}
