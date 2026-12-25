@@ -92,21 +92,23 @@ Two complex, multi-file cases were run end to end on local Ollama models (CPU on
 
 | Case | 1 open model alone (`qwen3.5:4b`) | Batuta Orchestra (`qwen3.5:4b` Director → `gemma4:e4b` Specialist → `gemma4:e4b` Reviewer) |
 | --- | --- | --- |
-| Cross-document audit | **3/3** caught · 282.8 s · cited 4/4 files | **1/3** caught · 1321.3 s · cited 2/4 files |
-| Scientific & method review | **3/3** caught · 180.1 s · cited 4/4 files | **2/3** caught · 291.8 s · cited 0/4 files |
+| Cross-document audit | **2/3** caught · 186.7 s · cited 4/4 files | **2/3** caught · 1611.9 s · cited 4/4 files |
+| Scientific & method review | **3/3** caught · 107.8 s · cited 2/4 files | **3/3** caught · 548.7 s · cited 3/4 files |
 
 Ground-truth checks (✓ caught, ✗ missed):
 
 | Check | 1 model | Orchestra |
 | --- | :-: | :-: |
-| RG-410 quoted at 57.50 EUR, above the 48.00 EUR contract cap (Annex I) | ✓ | ✗ |
+| RG-410 quoted at 57.50 EUR, above the 48.00 EUR contract cap (Annex I) | ✗ | ✓ |
 | Quote applies 25 working days' delivery from an unsigned amendment; clause 5.1 (15 working days) still applies | ✓ | ✗ |
 | RG-330 (420.00 EUR) billed although protocol v3.2 removed it | ✓ | ✓ |
 | Abstract says n = 120 and all completed; 28 dropped out, n = 92 analysed | ✓ | ✓ |
-| Abstract claims 18% improvement; results table shows 10.0% relative change | ✓ | ✗ |
+| Abstract claims 18% improvement; results table shows 10.0% relative change | ✓ | ✓ |
 | Abstract claims p < 0.05 and a causal effect; between-group p = 0.21, assessors not blinded | ✓ | ✓ |
 
-**Honest reading:** in this recorded run, the single open model caught every planted issue, and the Orchestra caught fewer. The Orchestra's cross-document answer stopped at the length limit after flagging only RG-330 (and pointed to line 6 of `budget_quote.csv`, while RG-330 is on line 5). Its scientific answer describes corrections to the abstract without naming a source file, and misses the 18% vs 10.0% mismatch. These are single runs on small CPU models, not a statistical benchmark; they are published unchanged so anyone can inspect and reproduce them.
+**What changed since the first recorded run:** the first run (published in this section before) showed the Orchestra catching fewer issues than the single model (1/3 and 2/3 vs 3/3 and 3/3). It exposed two orchestration faults with small local models: the Director answered multi-file requests without calling the Specialist, and a finished answer could be labelled as cut off by the length limit; the Orchestra also lost file citations and, in the scientific case, described the abstract as "corrected" although no file was changed. The engine now runs an independent Specialist pass before the Director answers whenever there are two or more project files, only marks an answer as cut off when the reply that delivered it was actually truncated, asks the Director once to restore file citations or drop claims of edits that never happened, and asks the Reviewer to flag missing citations, unmade edits and issues missed in the source files.
+
+**Honest reading:** in this re-run after the fixes, the Orchestra delegated to the Specialist in both cases and matched the single open model: 2/3 vs 2/3 on the cross-document audit and 3/3 vs 3/3 on the scientific review. The two systems missed different things in the audit: the single model missed the RG-410 overcharge (it questioned the EQ-090 calibration price instead, which equals its cap), while the Orchestra missed the 25-working-day delivery taken from the unsigned amendment (it did flag the unsigned change to calibration-certificate age). Neither answer named `manuscript_abstract.md` in the scientific review. The Orchestra is also much slower on CPU (1611.9 s vs 186.7 s, and 548.7 s vs 107.8 s); in the audit, one Director call ran for 1056 s and Ollama logged that request ending with HTTP 500 after 15 minutes. These are single runs on small CPU models, not a statistical benchmark, and local models are not deterministic; they are published unchanged so anyone can inspect and reproduce them.
 
 Reproduce locally (requires Ollama with `qwen3.5:4b` and `gemma4:e4b`):
 

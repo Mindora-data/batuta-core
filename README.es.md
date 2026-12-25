@@ -70,21 +70,23 @@ Se ejecutaron de principio a fin dos casos complejos con varios archivos, con mo
 
 | Caso | 1 modelo abierto solo (`qwen3.5:4b`) | Orquesta de Batuta (`qwen3.5:4b` Director → `gemma4:e4b` Especialista → `gemma4:e4b` Revisor) |
 | --- | --- | --- |
-| Auditoría cruzada de documentos | **3/3** detectados · 282,8 s · cita 4/4 archivos | **1/3** detectados · 1321,3 s · cita 2/4 archivos |
-| Revisión científica y de método | **3/3** detectados · 180,1 s · cita 4/4 archivos | **2/3** detectados · 291,8 s · cita 0/4 archivos |
+| Auditoría cruzada de documentos | **2/3** detectados · 186,7 s · cita 4/4 archivos | **2/3** detectados · 1611,9 s · cita 4/4 archivos |
+| Revisión científica y de método | **3/3** detectados · 107,8 s · cita 2/4 archivos | **3/3** detectados · 548,7 s · cita 3/4 archivos |
 
 Comprobaciones (✓ detectado, ✗ no detectado):
 
 | Comprobación | 1 modelo | Orquesta |
 | --- | :-: | :-: |
-| RG-410 presupuestado a 57,50 EUR, por encima del tope de 48,00 EUR del contrato (Anexo I) | ✓ | ✗ |
+| RG-410 presupuestado a 57,50 EUR, por encima del tope de 48,00 EUR del contrato (Anexo I) | ✗ | ✓ |
 | El presupuesto aplica 25 días laborables de entrega de una enmienda sin firmar; sigue vigente la cláusula 5.1 (15 días laborables) | ✓ | ✗ |
 | RG-330 (420,00 EUR) facturado aunque el protocolo v3.2 lo eliminó | ✓ | ✓ |
 | El resumen dice n = 120 y que todos terminaron; 28 abandonaron y se analizaron n = 92 | ✓ | ✓ |
-| El resumen afirma una mejora del 18 %; la tabla muestra un cambio relativo del 10,0 % | ✓ | ✗ |
+| El resumen afirma una mejora del 18 %; la tabla muestra un cambio relativo del 10,0 % | ✓ | ✓ |
 | El resumen afirma p < 0,05 y un efecto causal; p = 0,21 entre grupos y evaluadores sin cegar | ✓ | ✓ |
 
-**Lectura honesta:** en esta ejecución registrada, el modelo abierto en solitario detectó todos los problemas plantados y la Orquesta detectó menos. La respuesta de la Orquesta en la auditoría cruzada se cortó por el límite de longitud tras señalar solo RG-330 (y apuntó a la línea 6 de `budget_quote.csv`, cuando RG-330 está en la línea 5). Su respuesta científica describe correcciones al resumen sin nombrar ningún archivo fuente y no detecta la diferencia entre el 18 % y el 10,0 %. Son ejecuciones únicas con modelos pequeños en CPU, no un benchmark estadístico; se publican sin cambios para que cualquiera pueda revisarlas y reproducirlas.
+**Qué cambió desde la primera ejecución registrada:** la primera ejecución (publicada antes en esta sección) mostraba que la Orquesta detectaba menos problemas que el modelo en solitario (1/3 y 2/3 frente a 3/3 y 3/3). Dejó al descubierto dos fallos de orquestación con modelos locales pequeños: el Director respondía a encargos con varios archivos sin llamar al Especialista, y una respuesta terminada podía quedar marcada como cortada por el límite de longitud; además, la Orquesta perdía las citas a archivos y, en el caso científico, describía el resumen como «corregido» aunque no se había cambiado ningún archivo. Ahora el motor hace una pasada independiente del Especialista antes de que responda el Director cuando hay dos o más archivos del proyecto, solo marca una respuesta como cortada cuando la respuesta que la entregó se truncó de verdad, pide una vez al Director que recupere las citas a archivos o quite afirmaciones de ediciones que no ocurrieron, y pide al Revisor que señale citas ausentes, ediciones no realizadas y problemas de los archivos fuente que se hayan pasado por alto.
+
+**Lectura honesta:** en esta nueva ejecución tras los arreglos, la Orquesta delegó en el Especialista en los dos casos e igualó al modelo abierto en solitario: 2/3 frente a 2/3 en la auditoría cruzada y 3/3 frente a 3/3 en la revisión científica. En la auditoría cada uno falló en algo distinto: el modelo en solitario no detectó el sobrecoste de RG-410 (cuestionó en su lugar el precio de la calibración EQ-090, que coincide con su tope), mientras que la Orquesta no detectó los 25 días laborables de entrega tomados de la enmienda sin firmar (sí señaló el cambio sin firmar de la antigüedad de los certificados de calibración). Ninguna de las dos respuestas nombró `manuscript_abstract.md` en la revisión científica. La Orquesta también es mucho más lenta en CPU (1611,9 s frente a 186,7 s, y 548,7 s frente a 107,8 s); en la auditoría, una llamada del Director duró 1056 s y Ollama registró esa petición terminando con HTTP 500 a los 15 minutos. Son ejecuciones únicas con modelos pequeños en CPU, no un benchmark estadístico, y los modelos locales no son deterministas; se publican sin cambios para que cualquiera pueda revisarlas y reproducirlas.
 
 Reproducir en local (necesitas Ollama con `qwen3.5:4b` y `gemma4:e4b`):
 
