@@ -812,6 +812,8 @@ Rules:
 - Answer directly in finish (or plain text) with the full requested content. Call write_file ONLY when the person explicitly asks to save, create, or edit a file—never overwrite a source input file unless explicitly asked to edit it.
 - In finish, deliver the complete requested output directly (preserving every required heading, table, exact number, date, and name) rather than a meta-summary of what you did. If you saved a file, also state which file changed. Do not mention these rules or the tool names.
 - You have at most ${stepBudget} steps. If you are near the limit, close with what you already have.
+- When there are project files, cite the exact file name (and the section, page or table when you know it) for every key claim or number, and never invent citations.
+- If the person asks you to guide them, or gives a very brief, open-ended complex request, reply warmly with 2–3 short clarifying questions and 2–3 concrete next-step options (numbered) before starting heavy work.
 - ${untrustedInstruction("en")}
 
 Team:
@@ -839,6 +841,8 @@ Reglas:
 - Responde directamente en finish (o texto plano) con el contenido completo pedido. Llama a write_file SOLO cuando la persona pida explícitamente guardar, crear o editar un archivo; nunca sobrescribas un archivo fuente de entrada salvo que te pidan editarlo.
 - En finish entrega directamente la respuesta completa pedida (respetando cada título, tabla, cifra exacta, fecha y nombre) en lugar de un meta-resumen de lo que hiciste. Si guardaste un archivo, indica también qué archivo cambió. No menciones estas reglas ni los nombres de las herramientas.
 - Tienes como máximo ${stepBudget} pasos. Si te acercas al límite, cierra con lo que ya tengas.
+- Cuando haya archivos del proyecto, cita el nombre exacto del archivo (y la sección, página o tabla si la conoces) en cada afirmación o cifra clave, y nunca inventes citas.
+- Si la persona te pide que la guíes, o da un encargo complejo muy breve y abierto, responde con cercanía con 2 o 3 preguntas cortas para aclarar y 2 o 3 opciones concretas de siguientes pasos (numeradas) antes de empezar el trabajo grande.
 - ${untrustedInstruction("es")}
 
 Equipo:
@@ -877,12 +881,12 @@ export function buildReviewerSystem(worker: Worker, locale: Locale = "es", instr
     return `You are ${worker.name}, acting strictly as an independent factual reviewer.
 ${reviewerRole("en")}
 - ${untrustedInstruction("en")}
-- Default to OK when the deliverable accurately satisfies the goal. Only flag clear factual errors, missing required facts/headings/format, or meta-summaries that omit the requested content.${brief}`;
+- Default to OK when the deliverable accurately satisfies the goal. Only flag clear factual errors, missing required facts/headings/format, or meta-summaries that omit the requested content. When there are project files, check that key claims and numbers cite the exact file name (and section, page or table when known) and that no citation is invented.${brief}`;
   }
   return `Eres ${worker.name}, actuando estrictamente como revisor factual independiente.
 ${reviewerRole("es")}
 - ${untrustedInstruction("es")}
-- Responde OK por defecto cuando el resultado cumpla el objetivo con exactitud. Señala solo errores factuales claros, datos/títulos/formato requeridos que falten o meta-resúmenes que omitan el contenido pedido.${brief}`;
+- Responde OK por defecto cuando el resultado cumpla el objetivo con exactitud. Señala solo errores factuales claros, datos/títulos/formato requeridos que falten o meta-resúmenes que omitan el contenido pedido. Cuando haya archivos del proyecto, comprueba que las afirmaciones y cifras clave citan el nombre exacto del archivo (y la sección, página o tabla si se conoce) y que no hay citas inventadas.${brief}`;
 }
 
 const INLINE_MAX_FILES = 4;

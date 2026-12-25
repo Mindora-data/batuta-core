@@ -12,6 +12,9 @@ One AI leads, the others execute and check each other's work — running private
 - **No terminal needed for models:** download free open-weights models (`qwen3.5:9b` recommended, `gemma4:e4b` light/review) in one click right inside the web app with live progress.
 - **No single-vendor lock-in:** use free local Ollama models, or optionally mix in your own API keys (OpenAI, Anthropic, Google Gemini, DeepSeek, Mistral, Groq, OpenRouter).
 - **Cross-checked results:** a Director delegates work to worker models and an optional second model reviews deliverables before saving them.
+- **Complex multi-AI templates & guided mode:** five ready-made projects built for a team of models — adversarial decision committee, cross-document forensic audit, scientific & methodology stress-test, complex project blueprint with a Plan B, and a continuity audit for long manuscripts or dossiers. Or answer three plain questions in **“Batuta guides you”**, and mid-conversation ask **“Not sure how to continue?”** so the Director proposes next steps and clarifying questions. Template rules are added to the project instructions without removing what you already wrote.
+- **Clickable workspace file citations:** answers that name project files show a discreet **“Cited sources”** row; each pill (for example `protocol.md · p. 4`) opens that file in the Files tab. A file name that is cited but missing from the workspace is flagged separately, so invented references stand out.
+- **Exportable verification report:** **Report** builds a local dossier of the conversation — requests, project instructions, files and cited sources, the step-by-step trace of delegations and Reviewer checks, and the final answer — downloadable as Markdown (`.md`) or HTML (`.html`), printable / savable as PDF, or copyable as a summary. It is generated in your browser and never leaves your computer, which suits labs and researchers who need an auditable trail.
 
 ## Quickstart
 
