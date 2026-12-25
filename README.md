@@ -83,6 +83,41 @@ Per-task breakdown (`qwen3.5:4b` single vs. `qwen3.5:4b` + `gemma4:e4b` orchestr
 
 Key tuning changes behind the jump from 21.4% to 100%: preserving substantive Director deliverables directly instead of nudging into meta-summaries, extending second-model cross-review to verifiable chat answers (with a dedicated reviewer system prompt and the proposed answer attached), inlining small local project files on turn 1, and parallelizing independent read/delegation tool calls.
 
+## 1 open model vs Batuta Orchestra — Real local cases
+
+Two complex, multi-file cases were run end to end on local Ollama models (CPU only) on 25 December 2026, using the real `runOrchestration` engine and the real Verification Report code. Every answer in [`benchmarks/showcase/results.json`](benchmarks/showcase/results.json) is stored exactly as the model returned it, and both answers are scored with the same deterministic ground-truth checks (3 planted issues per case).
+
+- **Case 1 — Cross-document audit (lab procurement):** contract, budget quote, lab protocol and amendment email ([files](benchmarks/showcase/cases/cross-document-audit), [Verification Report](benchmarks/showcase/reports/cross-document-audit-report.md)).
+- **Case 2 — Scientific & method review (pre-submission):** abstract, methods, results table and ethics notes ([files](benchmarks/showcase/cases/scientific-review), [Verification Report](benchmarks/showcase/reports/scientific-review-report.md)).
+
+| Case | 1 open model alone (`qwen3.5:4b`) | Batuta Orchestra (`qwen3.5:4b` Director → `gemma4:e4b` Specialist → `gemma4:e4b` Reviewer) |
+| --- | --- | --- |
+| Cross-document audit | **2/3** caught · 186.7 s · cited 4/4 files | **2/3** caught · 1611.9 s · cited 4/4 files |
+| Scientific & method review | **3/3** caught · 107.8 s · cited 2/4 files | **3/3** caught · 548.7 s · cited 3/4 files |
+
+Ground-truth checks (✓ caught, ✗ missed):
+
+| Check | 1 model | Orchestra |
+| --- | :-: | :-: |
+| RG-410 quoted at 57.50 EUR, above the 48.00 EUR contract cap (Annex I) | ✗ | ✓ |
+| Quote applies 25 working days' delivery from an unsigned amendment; clause 5.1 (15 working days) still applies | ✓ | ✗ |
+| RG-330 (420.00 EUR) billed although protocol v3.2 removed it | ✓ | ✓ |
+| Abstract says n = 120 and all completed; 28 dropped out, n = 92 analysed | ✓ | ✓ |
+| Abstract claims 18% improvement; results table shows 10.0% relative change | ✓ | ✓ |
+| Abstract claims p < 0.05 and a causal effect; between-group p = 0.21, assessors not blinded | ✓ | ✓ |
+
+**What changed since the first recorded run:** the first run (published in this section before) showed the Orchestra catching fewer issues than the single model (1/3 and 2/3 vs 3/3 and 3/3). It exposed two orchestration faults with small local models: the Director answered multi-file requests without calling the Specialist, and a finished answer could be labelled as cut off by the length limit; the Orchestra also lost file citations and, in the scientific case, described the abstract as "corrected" although no file was changed. The engine now runs an independent Specialist pass before the Director answers whenever there are two or more project files, only marks an answer as cut off when the reply that delivered it was actually truncated, asks the Director once to restore file citations or drop claims of edits that never happened, and asks the Reviewer to flag missing citations, unmade edits and issues missed in the source files.
+
+**Honest reading:** in this re-run after the fixes, the Orchestra delegated to the Specialist in both cases and matched the single open model: 2/3 vs 2/3 on the cross-document audit and 3/3 vs 3/3 on the scientific review. The two systems missed different things in the audit: the single model missed the RG-410 overcharge (it questioned the EQ-090 calibration price instead, which equals its cap), while the Orchestra missed the 25-working-day delivery taken from the unsigned amendment (it did flag the unsigned change to calibration-certificate age). Neither answer named `manuscript_abstract.md` in the scientific review. The Orchestra is also much slower on CPU (1611.9 s vs 186.7 s, and 548.7 s vs 107.8 s); in the audit, one Director call ran for 1056 s and Ollama logged that request ending with HTTP 500 after 15 minutes. These are single runs on small CPU models, not a statistical benchmark, and local models are not deterministic; they are published unchanged so anyone can inspect and reproduce them.
+
+Reproduce locally (requires Ollama with `qwen3.5:4b` and `gemma4:e4b`):
+
+```bash
+npx tsx benchmarks/showcase/run-showcase.ts
+```
+
+`npx tsx benchmarks/showcase/run-showcase.ts --help` lists the options without contacting Ollama. Re-running overwrites `results.json` and the reports, and local models are not deterministic, so a new run can differ from the published one.
+
 ## Privacy & data flow
 
 **Local mode (Batuta Core + Ollama)**

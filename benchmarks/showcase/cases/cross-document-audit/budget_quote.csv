@@ -1,0 +1,8 @@
+line,item_code,description,quantity,unit_price_eur,line_total_eur,notes
+1,RG-410,qPCR master mix 500 reactions,20,57.50,1150.00,list price 2026
+2,RG-225,Nuclease-free water 1 L,30,12.50,375.00,
+3,EQ-090,Pipette calibration service,4,310.00,1240.00,on-site
+4,CS-012,Cryogenic storage boxes,50,6.80,340.00,
+5,RG-330,RNA stabilisation reagent 100 mL,10,42.00,420.00,added per protocol request
+6,,Delivery,1,0.00,0.00,"delivery within 25 working days, per supplier update of 3 Nov 2026"
+,,TOTAL,,,3525.00,

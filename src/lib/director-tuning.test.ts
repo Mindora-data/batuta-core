@@ -84,7 +84,9 @@ describe("tuned Director & review helpers", () => {
     });
     expect(result.stoppedReason).toBe("finish");
     expect(result.message).toBe(table);
-    expect(leaderTurns).toBe(2);
+    // The table cites no file name, so the final citation check asks the Director once to restate it;
+    // the mock repeats the same uncited table, so the original answer is kept.
+    expect(leaderTurns).toBe(3);
     expect(reviewPrompts).toHaveLength(1);
     expect(reviewPrompts[0]).toContain("Proposed answer:");
     expect(reviewPrompts[0]).toContain("€14,500");

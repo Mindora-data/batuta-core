@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verification report · Showcase — Cross-document audit (lab procurement)</title>
+<style>
+  body { font-family: Georgia, "Times New Roman", serif; color: #111; background: #fff; max-width: 760px; margin: 32px auto; padding: 0 20px; line-height: 1.55; }
+  h1, h2, h3, .kind, button, dt { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 12px; }
+  h2 { font-size: 18px; border-bottom: 1px solid #111; padding-bottom: 4px; margin-top: 28px; }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
+  dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; }
+  .by, .muted { color: #555; }
+  .cited { font-weight: 600; }
+  pre.block { white-space: pre-wrap; word-wrap: break-word; font: inherit; border-left: 3px solid #111; padding: 4px 12px; margin: 8px 0; background: #fafafa; }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
+  ol.steps { padding-left: 22px; }
+  ol.steps li { margin: 6px 0; }
+  .kind { display: inline-block; border: 1px solid #111; border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
+  .detail { white-space: pre-wrap; color: #333; border-left: 2px solid #bbb; padding-left: 10px; margin: 4px 0 4px 2px; font-size: 0.95em; }
+  button { border: 1px solid #111; background: #111; color: #fff; border-radius: 999px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  @media print { body { margin: 0; max-width: none; } .noprint { display: none; } pre.block { background: #fff; } h2, h3 { break-after: avoid; } li, pre.block { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<p class="noprint"><button onclick="window.print()">Print / Save as PDF</button></p>
+<h1>Verification report</h1>
+<dl class="meta"><dt>Project</dt><dd>Showcase — Cross-document audit (lab procurement)</dd><dt>Date</dt><dd>25 December 2026 at 19:22</dd><dt>Language</dt><dd>English</dd></dl>
+<p class="by">Prepared with Batuta</p>
+<h2>1. Request</h2>
+<pre class="block">Audit the four project files together (contract, budget quote, lab protocol and amendment email) before we approve the quote. List every contradiction, overcharge or out-of-scope item you find, ranked by severity. For each finding, cite the exact file name(s) and the clause, line or section, and quote the conflicting figures.</pre>
+<h2>2. Project rules applied</h2>
+<pre class="block">- Always cite the file and the section, clause, or page for each finding.
+- Compare the documents against each other, not just each one on its own.
+- Don&#39;t invent data: if something is not in the documents, say so clearly.
+- Keep verified facts separate from interpretations.
+- Rank findings by severity: critical first.</pre>
+<h2>3. Project files and cited sources</h2>
+<ul>
+<li><code>amendment_email.md</code> — <span class="cited">cited in the answers</span></li>
+<li><code>budget_quote.csv</code> — <span class="cited">cited in the answers</span> (Line 1, Line 5)</li>
+<li><code>contract.md</code> — <span class="cited">cited in the answers</span></li>
+<li><code>lab_protocol.md</code> — <span class="cited">cited in the answers</span></li>
+</ul>
+<h2>4. What the orchestra did, step by step</h2>
+<p class="muted">Each step appears exactly as it was recorded in the conversation.</p>
+<p>Recorded review steps: 1.</p>
+<h3>Request 1</h3>
+<pre class="block">Audit the four project files together (contract, budget quote, lab protocol and amendment email) before we approve the quote. List every contradiction, overcharge or out-of-scope item you find, ranked by severity. For each finding, cite the exact file name(s) and the clause, line or section, and quote the conflicting figures.</pre>
+<ol class="steps">
+<li><span class="kind">Task given to an AI</span> Delegated to gemma4:e4b<div class="detail">Independent cross-check of the project files</div></li>
+<li><span class="kind">Reviewer</span> Reviewing with Ollama…</li>
+</ol>
+<h2>5. Final result</h2>
+<pre class="block">The audit of the four project files reveals three critical issues ranked by severity: an overcharge on RG-410, a contradiction regarding calibration certificate age, and an out-of-scope item (RG-330).
+
+**1. Overcharge on Item RG-410**
+*   **Severity:** High (Financial Loss)
+*   **Source File:** `budget_quote.csv` (Line 1) vs. `contract.md` (Annex I)
+*   **Contract Clause:** `contract.md`, Annex I, Row for RG-410 states the unit price cap is **48.00 EUR**.
+*   **Quote Data:** `budget_quote.csv`, Line 1 lists a unit price of **57.50 EUR** for &quot;qPCR master mix 500 reactions&quot;.
+*   **Conflict:** The quoted price exceeds the contract cap by **9.50 EUR** per unit (Total overcharge: 190.00 EUR). Clause 3.2 of `contract.md` states any invoice line above the Annex I price is not payable without a written amendment.
+
+**2. Contradiction on Calibration Certificate Age**
+*   **Severity:** High (Compliance Risk)
+*   **Source File:** `amendment_email.md` vs. `contract.md` (Clause 6)
+*   **Contract Clause:** `contract.md`, Clause 6.1 mandates that pipette calibration certificates must be &quot;**no older than 6 months**&quot;.
+*   **Amendment Proposal:** `amendment_email.md` proposes to accept certificates up to &quot;**12 months** old&quot;.
+*   **Conflict:** The proposed amendment directly contradicts the binding contract term in Clause 6.1. This change is not yet signed and therefore remains invalid per Clause 8.1 of `contract.md`.
+
+**3. Out-of-Scope Item (RG-330)**
+*   **Severity:** Medium (Unnecessary Cost)
+*   **Source File:** `budget_quote.csv` (Line 5) vs. `lab_protocol.md` (Change note)
+*   **Quote Data:** `budget_quote.csv`, Line 5 lists **10 units** of &quot;RNA stabilisation reagent RG-330&quot; at **420.00 EUR**.
+*   **Protocol Status:** `lab_protocol.md`, Change note (version 3.2, 14 Oct 2026) explicitly states: &quot;**The RNA stabilisation reagent RG-330 was removed** from this protocol... Do not purchase RG-330 for NBI-PCR-07.&quot;
+*   **Conflict:** The quote includes an item that has been formally removed from the active laboratory protocol.
+
+**Recommendations:**
+1.  Reject Line 1 of `budget_quote.csv` immediately; request a revised quote with the unit price capped at **48.00 EUR** per Clause 3.2.
+2.  Do not approve the terms in `amendment_email.md` regarding calibration age until a formal, signed amendment is executed to replace Clause 6.1 of `contract.md`.
+3.  Remove Line 5 (RG-330) from `budget_quote.csv` as it conflicts with the active protocol version 3.2.</pre>
+<p><strong>Cited sources:</strong> <code>budget_quote.csv</code> (Line 1, Line 5), <code>contract.md</code>, <code>amendment_email.md</code>, <code>lab_protocol.md</code></p>
+
+</body>
+</html>

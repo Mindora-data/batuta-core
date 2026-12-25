@@ -86,6 +86,8 @@ export function reviewPrompt(locale: Locale, goal: string, attached: string, dra
       "1) The single word OK, if all required facts, numbers, names, dates, sections/headings, and format are present and accurate.",
       "2) A list of at most " + MAX_REVIEW_FAULTS + " concrete faults, one per line starting with '- '. List ONLY clear factual errors, wrong/missing numbers, dates, names, or required sections/format, or a meta-summary that omits the requested content.",
       "Never flag harmless wording, column-header names, or style preferences. Do not write a report, praise, or optional ideas. Do not rewrite the file or full answer.",
+      "If there are source files, flag it when the proposed answer cites none of them by exact file name, and flag any claim that a file was corrected, updated or rewritten when the goal did not ask to edit files.",
+      "Check the source files for issues the proposed answer missed, and list each missed issue with its file name.",
       "Judge only the content against the goal and source files. How the work was done (who did it, whether it was delegated, which files were read) is not a fault.",
     ].join("\n");
   }
@@ -101,6 +103,8 @@ export function reviewPrompt(locale: Locale, goal: string, attached: string, dra
     "1) La palabra OK, si todos los datos, cifras, nombres, fechas, secciones/títulos y formato pedidos están presentes y son correctos.",
     "2) Una lista de como máximo " + MAX_REVIEW_FAULTS + " fallos concretos, uno por línea empezando por '- '. Lista SOLO errores factuales claros, cifras/fechas/nombres/secciones omitidos o incorrectos, formato distinto al pedido o un meta-resumen que omita el contenido pedido.",
     "No señales preferencias de redacción, nombres de columnas ni estilo. Nada de informes, elogios ni ideas opcionales. No reescribas el archivo ni la respuesta completa.",
+    "Si hay archivos fuente, señálalo cuando la respuesta propuesta no cite ninguno por su nombre exacto, y señala cualquier afirmación de que un archivo se ha corregido, actualizado o reescrito cuando el objetivo no pedía editar archivos.",
+    "Revisa los archivos fuente por si hay problemas que la respuesta propuesta haya pasado por alto, y enumera cada problema omitido con su nombre de archivo.",
     "Juzga solo el contenido frente al objetivo y los archivos fuente. Cómo se hizo el trabajo (quién lo hizo, si se delegó o qué archivos se leyeron) no es un fallo.",
   ].join("\n");
 }

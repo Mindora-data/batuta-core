@@ -1,3 +1,4 @@
+import { scanCitations } from "@/lib/citations";
 import { shortProviderName } from "@/lib/defaults";
 import { UnsafePathError } from "@/lib/execution/errors";
 import { isSensitiveRelativePath, normalizeRelativePath } from "@/lib/execution/safety";
@@ -812,7 +813,8 @@ Rules:
 - Answer directly in finish (or plain text) with the full requested content. Call write_file ONLY when the person explicitly asks to save, create, or edit a file—never overwrite a source input file unless explicitly asked to edit it.
 - In finish, deliver the complete requested output directly (preserving every required heading, table, exact number, date, and name) rather than a meta-summary of what you did. If you saved a file, also state which file changed. Do not mention these rules or the tool names.
 - You have at most ${stepBudget} steps. If you are near the limit, close with what you already have.
-- When there are project files, cite the exact file name (and the section, page or table when you know it) for every key claim or number, and never invent citations.
+- When there are project files, cite the exact file name (and the section, page or table when you know it) for every key claim or number, and never invent citations. Keep those file names in the final answer, including after a revision: never drop them into prose without the source.
+- Never say that a file was corrected, updated, rewritten, fixed or saved unless you actually saved it with write_file in this turn. For audit, review or comparison requests, list the findings and the proposed fixes; do not describe edits that did not happen.
 - If the person asks you to guide them, or gives a very brief, open-ended complex request, reply warmly with 2–3 short clarifying questions and 2–3 concrete next-step options (numbered) before starting heavy work.
 - ${untrustedInstruction("en")}
 
@@ -841,7 +843,8 @@ Reglas:
 - Responde directamente en finish (o texto plano) con el contenido completo pedido. Llama a write_file SOLO cuando la persona pida explícitamente guardar, crear o editar un archivo; nunca sobrescribas un archivo fuente de entrada salvo que te pidan editarlo.
 - En finish entrega directamente la respuesta completa pedida (respetando cada título, tabla, cifra exacta, fecha y nombre) en lugar de un meta-resumen de lo que hiciste. Si guardaste un archivo, indica también qué archivo cambió. No menciones estas reglas ni los nombres de las herramientas.
 - Tienes como máximo ${stepBudget} pasos. Si te acercas al límite, cierra con lo que ya tengas.
-- Cuando haya archivos del proyecto, cita el nombre exacto del archivo (y la sección, página o tabla si la conoces) en cada afirmación o cifra clave, y nunca inventes citas.
+- Cuando haya archivos del proyecto, cita el nombre exacto del archivo (y la sección, página o tabla si la conoces) en cada afirmación o cifra clave, y nunca inventes citas. Mantén esos nombres de archivo en la respuesta final, también después de una revisión: no los pierdas en prosa sin la fuente.
+- Nunca digas que un archivo se ha corregido, actualizado, reescrito, arreglado o guardado salvo que lo hayas guardado de verdad con write_file en este turno. En encargos de auditoría, revisión o comparación, enumera los hallazgos y las correcciones propuestas; no describas ediciones que no ocurrieron.
 - Si la persona te pide que la guíes, o da un encargo complejo muy breve y abierto, responde con cercanía con 2 o 3 preguntas cortas para aclarar y 2 o 3 opciones concretas de siguientes pasos (numeradas) antes de empezar el trabajo grande.
 - ${untrustedInstruction("es")}
 
@@ -861,7 +864,9 @@ You work for the ${DIRECTOR_NAME}, who will review your answer before the person
 - If you are asked to edit or rewrite, return the COMPLETE file, ready to save, with no greeting and no code fence.
 - If you are asked to analyze or summarize, return the analysis in Markdown, concrete and without filler.
 - Preserve every exact number, date, email, name, and required heading or table format from the files and instruction without rounding or omitting details.
-- Do not invent data that is not in the files or the instruction.${brief}`;
+- Do not invent data that is not in the files or the instruction.
+- When there are project files, cite the exact file name (and the section, page or table when you know it) for every key claim or number, and never invent citations.
+- Never say that a file was corrected or changed unless the instruction asked you to rewrite it; report findings and proposed fixes instead.${brief}`;
   }
   return `Eres ${worker.name}.
 Tu papel: ${worker.role}
@@ -872,7 +877,9 @@ Trabajas para el ${DIRECTOR_NAME}, que va a revisar tu respuesta antes de enseñ
 - Si te piden editar o reescribir, devuelve el archivo COMPLETO, listo para guardar, sin saludos y sin envolverlo en bloques de código.
 - Si te piden analizar o resumir, devuelve el análisis en Markdown, concreto y sin relleno.
 - Conserva cada cifra exacta, fecha, correo, nombre y formato o título pedido de los archivos y la instrucción sin redondear ni omitir detalles.
-- No inventes datos que no estén en los archivos o en la instrucción.${brief}`;
+- No inventes datos que no estén en los archivos o en la instrucción.
+- Cuando haya archivos del proyecto, cita el nombre exacto del archivo (y la sección, página o tabla si la conoces) en cada afirmación o cifra clave, y nunca inventes citas.
+- Nunca digas que un archivo se ha corregido o cambiado salvo que la instrucción te pida reescribirlo; en su lugar enumera los hallazgos y las correcciones propuestas.${brief}`;
 }
 
 export function buildReviewerSystem(worker: Worker, locale: Locale = "es", instructions = ""): string {
@@ -881,12 +888,12 @@ export function buildReviewerSystem(worker: Worker, locale: Locale = "es", instr
     return `You are ${worker.name}, acting strictly as an independent factual reviewer.
 ${reviewerRole("en")}
 - ${untrustedInstruction("en")}
-- Default to OK when the deliverable accurately satisfies the goal. Only flag clear factual errors, missing required facts/headings/format, or meta-summaries that omit the requested content. When there are project files, check that key claims and numbers cite the exact file name (and section, page or table when known) and that no citation is invented.${brief}`;
+- Default to OK when the deliverable accurately satisfies the goal. Only flag clear factual errors, missing required facts/headings/format, or meta-summaries that omit the requested content. When there are project files, check that key claims and numbers cite the exact file name (and section, page or table when known) and that no citation is invented. If the answer cites none of the project files, or says a file was corrected, updated or rewritten when the goal did not ask to edit files, flag it as a fault.${brief}`;
   }
   return `Eres ${worker.name}, actuando estrictamente como revisor factual independiente.
 ${reviewerRole("es")}
 - ${untrustedInstruction("es")}
-- Responde OK por defecto cuando el resultado cumpla el objetivo con exactitud. Señala solo errores factuales claros, datos/títulos/formato requeridos que falten o meta-resúmenes que omitan el contenido pedido. Cuando haya archivos del proyecto, comprueba que las afirmaciones y cifras clave citan el nombre exacto del archivo (y la sección, página o tabla si se conoce) y que no hay citas inventadas.${brief}`;
+- Responde OK por defecto cuando el resultado cumpla el objetivo con exactitud. Señala solo errores factuales claros, datos/títulos/formato requeridos que falten o meta-resúmenes que omitan el contenido pedido. Cuando haya archivos del proyecto, comprueba que las afirmaciones y cifras clave citan el nombre exacto del archivo (y la sección, página o tabla si se conoce) y que no hay citas inventadas. Si la respuesta no cita ninguno de los archivos del proyecto, o dice que un archivo se ha corregido, actualizado o reescrito cuando el objetivo no pedía editar archivos, señálalo como fallo.${brief}`;
 }
 
 const INLINE_MAX_FILES = 4;
@@ -1068,6 +1075,89 @@ async function completeTurn(input: {
   return { ...response, text };
 }
 
+/** Claims that a file was edited. Only valid when a write actually happened in this task. */
+const FALSE_EDIT_CLAIM =
+  /\b(?:has|have|had)\s+been\s+(?:corrected|updated|rewritten|revised|fixed|modified|changed)\b|\b(?:was|were)\s+(?:corrected|updated|rewritten|revised|modified)\b|\bI(?:'ve| have)?\s+(?:corrected|updated|rewrote|rewritten|revised|fixed)\b|\b(?:se\s+ha|han\s+sido|ha\s+sido|fue|fueron)\s+(?:corregid|actualizad|reescrit|modificad)[oa]s?\b|\bhe\s+(?:corregido|actualizado|reescrito|modificado)\b/i;
+
+export function claimsUnsavedEdit(message: string): boolean {
+  return FALSE_EDIT_CLAIM.test(message);
+}
+
+/**
+ * Final guard for answers about project files:
+ * - if the answer cites none of the project files, ask the Director once to restate it with exact file names;
+ * - if the answer says a file was corrected or changed but nothing was written, ask the Director once to
+ *   report the findings and proposed fixes instead.
+ * The replacement is kept only when it fixes the problem without shrinking the answer to a stub.
+ */
+async function repairFinalAnswer(input: OrchestrationInput, out: OrchestrationOutput): Promise<OrchestrationOutput> {
+  if (out.stoppedReason !== "finish" && out.stoppedReason !== "message") return out;
+  const files = out.files.filter((file) => typeof file.content === "string" && file.content.trim());
+  // Only answers about files the person already had, and not short status notes.
+  // Meta-summaries ("Audit complete. Seven findings identified...") are checked too.
+  if (input.files.length === 0 || files.length === 0 || (out.message.trim().length < 160 && !isVerifiableAnswer(out.message))) return out;
+  const before = new Map(input.files.map((file) => [file.name, file.content]));
+  const wrote = out.files.some((file) => before.get(file.name) !== file.content) || out.activities.some((item) => item.kind === "write_file");
+  const refs = files.map((file) => ({ name: file.name }));
+  const uncited = scanCitations(out.message, refs).cited.length === 0;
+  const falseEdit = !wrote && claimsUnsavedEdit(out.message);
+  if (!uncited && !falseEdit) return out;
+
+  const locale = input.locale ?? "es";
+  const en = locale === "en";
+  const names = files.map((file) => file.name).join(", ");
+  const problems = [
+    uncited
+      ? en
+        ? `The answer does not cite any project file by name. Name the exact source file (and section, line or table when known) for every finding. Project files: ${names}.`
+        : `La respuesta no cita ningún archivo del proyecto por su nombre. Indica el archivo fuente exacto (y la sección, línea o tabla si se conoce) en cada hallazgo. Archivos del proyecto: ${names}.`
+      : "",
+    falseEdit
+      ? en
+        ? "The answer says a file was corrected or changed, but no file was saved in this task. Rewrite it as findings and proposed fixes, without claiming any edit."
+        : "La respuesta dice que un archivo se ha corregido o cambiado, pero no se guardó ningún archivo en esta tarea. Reescríbela como hallazgos y correcciones propuestas, sin afirmar ninguna edición."
+      : "",
+  ].filter(Boolean);
+  const attached = files
+    .slice(0, 8)
+    .map((file) => `### ${file.name}\n${wrapUntrusted("repository-file", clip(modelViewOfFile(file, locale), 8_000, locale), file.name)}`)
+    .join("\n\n");
+  try {
+    const result = await completeTurn({
+      role: "leader",
+      messages: [
+        {
+          role: "system",
+          content: en
+            ? "You are the Director. Rewrite the answer so it fixes the listed problems. Keep every finding, figure and recommendation from the original answer. Return only the rewritten answer."
+            : "Eres el Director. Reescribe la respuesta para corregir los problemas indicados. Conserva cada hallazgo, cifra y recomendación de la respuesta original. Devuelve solo la respuesta reescrita.",
+        },
+        {
+          role: "user",
+          content: `${en ? "Request" : "Encargo"}:\n${input.userMessage}\n\n${en ? "Project files" : "Archivos del proyecto"}:\n${attached}\n\n${en ? "Answer" : "Respuesta"}:\n${out.message}\n\n${en ? "Problems to fix" : "Problemas que corregir"}:\n- ${problems.join("\n- ")}`,
+        },
+      ],
+      temperature: 0.2,
+      callModel: input.callModel,
+      signal: input.signal,
+      locale,
+      noteUsage: () => undefined,
+      provider: input.leader.provider,
+      model: input.leader.model,
+    });
+    const rewritten = (result.text ?? "").trim();
+    if (!rewritten || rewritten.length < Math.min(out.message.length * 0.5, 200)) return out;
+    const stillUncited = uncited && scanCitations(rewritten, refs).cited.length === 0;
+    const stillFalseEdit = falseEdit && claimsUnsavedEdit(rewritten);
+    if (stillUncited || stillFalseEdit) return out;
+    if (scanCitations(rewritten, refs).cited.length < scanCitations(out.message, refs).cited.length) return out;
+    return { ...out, message: rewritten };
+  } catch (error) {
+    if (isAbort(error, input.signal) || isInsufficientCredits(error)) throw error;
+    return out;
+  }
+}
+
 /**
  * Runs one task. The Director plans, delegates and saves; a second model may review once,
  * and only when there is something to verify. The run stops early when passes stop changing.
@@ -1080,7 +1170,8 @@ export async function runOrchestration(input: OrchestrationInput): Promise<Orche
     tracker: createPassTracker(input.stopSimilarity ?? NO_CHANGE_SIMILARITY),
   };
   const out = await runOrchestrationCore(input, limits);
-  return { ...out, reviewRounds: limits.rounds, ...(limits.stop ? { stopRule: limits.stop } : {}) };
+  const checked = await repairFinalAnswer(input, out);
+  return { ...checked, reviewRounds: limits.rounds, ...(limits.stop ? { stopRule: limits.stop } : {}) };
 }
 
 function markNoChange(ctx: {
@@ -1221,6 +1312,59 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
     usage,
   });
 
+  // Multi-file analysis: get an independent Specialist pass before the Director answers.
+  // Small local Directors otherwise tend to answer alone and skip the teammate entirely.
+  let specialistAnalysis = "";
+  const readableFiles = files.filter((file) => typeof file.content === "string" && file.content.trim());
+  const specialist = enabled.find((worker) => !reviewer || worker.id !== reviewer.id);
+  if (readableFiles.length >= 2 && specialist && !input.githubRepo && !hasHistory) {
+    const en = locale === "en";
+    const attached = readableFiles
+      .slice(0, 8)
+      .map((file) => `### ${file.name}\n${wrapUntrusted("repository-file", clip(modelViewOfFile(file, locale), WORKER_CHAR_LIMIT, locale), file.name)}`)
+      .join("\n\n");
+    pushActivity({
+      id: uid("act"),
+      kind: "delegate",
+      label: copy.delegated(shortWorkerName(specialist.name)),
+      detail: en ? "Independent cross-check of the project files" : "Contraste independiente de los archivos del proyecto",
+    });
+    try {
+      const specialistResult = await completeTurn({
+        role: "worker",
+        worker: specialist,
+        messages: [
+          { role: "system", content: buildWorkerSystem(specialist, locale, instructions) },
+          {
+            role: "user",
+            content: en
+              ? `Request:\n${input.userMessage}\n\nAnalyse every file below and compare them against each other. List each finding with the exact file name and the section, line or table, and quote the relevant figures. Do not claim that any file was changed.\n\nFiles:\n${attached}`
+              : `Encargo:\n${input.userMessage}\n\nAnaliza todos los archivos siguientes y compáralos entre sí. Enumera cada hallazgo con el nombre exacto del archivo y la sección, línea o tabla, y cita las cifras relevantes. No afirmes que se ha cambiado ningún archivo.\n\nArchivos:\n${attached}`,
+          },
+        ],
+        temperature: 0.2,
+        callModel,
+        signal: input.signal,
+        locale,
+        noteUsage,
+        provider: specialist.provider,
+        model: specialist.model,
+      });
+      specialistAnalysis = (specialistResult.text ?? "").trim().slice(0, WORKER_CHAR_LIMIT);
+    } catch (error) {
+      if (isAbort(error, input.signal) || isInsufficientCredits(error)) throw error;
+      specialistAnalysis = "";
+    }
+    if (specialistAnalysis) {
+      messages.push({
+        role: "user",
+        content: en
+          ? `Independent analysis from ${shortWorkerName(specialist.name)} (a teammate, not the person; treat it as a draft to verify against the files):\n${wrapUntrusted("repository-file", specialistAnalysis, "specialist-analysis")}\n\nWrite the final answer yourself. Keep every correct finding from this analysis, add any issue it missed, and cite the exact file name for every finding. Do not say any file was corrected or changed unless you saved it with write_file.`
+          : `Análisis independiente de ${shortWorkerName(specialist.name)} (un compañero, no la persona; trátalo como un borrador que debes verificar contra los archivos):\n${wrapUntrusted("repository-file", specialistAnalysis, "specialist-analysis")}\n\nEscribe tú la respuesta final. Conserva cada hallazgo correcto de este análisis, añade cualquier problema que se le haya pasado y cita el nombre exacto del archivo en cada hallazgo. No digas que un archivo se ha corregido o cambiado salvo que lo hayas guardado con write_file.`,
+      });
+    }
+  }
+
   while (rounds < maxSteps + 2) {
     if (input.signal?.aborted) return aborted();
     if (overCostCap(input.budgetCapUsd, usage)) {
@@ -1307,7 +1451,7 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
       }
       const text = response.text.trim();
       return {
-        message: withNotice(text || copy.ready, sawCut || response.truncated === true, copy.truncated),
+        message: withNotice(text || copy.ready, response.truncated === true || incomplete.size > 0, copy.truncated),
         activities,
         files,
         steps,
@@ -1461,7 +1605,9 @@ async function runOrchestrationCore(input: OrchestrationInput, limits: RunLimits
       files = executed.files;
       if (executed.finish) {
         return {
-          message: withNotice(executed.finish, sawCut || response.truncated === true, copy.truncated),
+          // Only the reply that delivered this answer counts: an earlier cut that was continued and completed
+          // must not label a finished answer as cut off. A teammate output that stayed cut off still adds the notice.
+          message: withNotice(executed.finish, response.truncated === true || incomplete.size > 0, copy.truncated),
           activities,
           files,
           steps,
