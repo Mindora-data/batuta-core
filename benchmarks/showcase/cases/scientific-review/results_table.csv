@@ -1,0 +1,4 @@
+arm,enrolled,completed_week6,baseline_accuracy_pct,week6_accuracy_pct,absolute_change_pct_points,relative_change_pct
+training,60,38,61.0,67.1,6.1,10.0
+control,60,54,60.4,62.8,2.4,4.0
+between_group_p_value,,,,,,0.21

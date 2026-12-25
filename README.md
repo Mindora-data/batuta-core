@@ -83,6 +83,39 @@ Per-task breakdown (`qwen3.5:4b` single vs. `qwen3.5:4b` + `gemma4:e4b` orchestr
 
 Key tuning changes behind the jump from 21.4% to 100%: preserving substantive Director deliverables directly instead of nudging into meta-summaries, extending second-model cross-review to verifiable chat answers (with a dedicated reviewer system prompt and the proposed answer attached), inlining small local project files on turn 1, and parallelizing independent read/delegation tool calls.
 
+## 1 open model vs Batuta Orchestra — Real local cases
+
+Two complex, multi-file cases were run end to end on local Ollama models (CPU only) on 25 December 2026, using the real `runOrchestration` engine and the real Verification Report code. Every answer in [`benchmarks/showcase/results.json`](benchmarks/showcase/results.json) is stored exactly as the model returned it, and both answers are scored with the same deterministic ground-truth checks (3 planted issues per case).
+
+- **Case 1 — Cross-document audit (lab procurement):** contract, budget quote, lab protocol and amendment email ([files](benchmarks/showcase/cases/cross-document-audit), [Verification Report](benchmarks/showcase/reports/cross-document-audit-report.md)).
+- **Case 2 — Scientific & method review (pre-submission):** abstract, methods, results table and ethics notes ([files](benchmarks/showcase/cases/scientific-review), [Verification Report](benchmarks/showcase/reports/scientific-review-report.md)).
+
+| Case | 1 open model alone (`qwen3.5:4b`) | Batuta Orchestra (`qwen3.5:4b` Director → `gemma4:e4b` Specialist → `gemma4:e4b` Reviewer) |
+| --- | --- | --- |
+| Cross-document audit | **3/3** caught · 282.8 s · cited 4/4 files | **1/3** caught · 1321.3 s · cited 2/4 files |
+| Scientific & method review | **3/3** caught · 180.1 s · cited 4/4 files | **2/3** caught · 291.8 s · cited 0/4 files |
+
+Ground-truth checks (✓ caught, ✗ missed):
+
+| Check | 1 model | Orchestra |
+| --- | :-: | :-: |
+| RG-410 quoted at 57.50 EUR, above the 48.00 EUR contract cap (Annex I) | ✓ | ✗ |
+| Quote applies 25 working days' delivery from an unsigned amendment; clause 5.1 (15 working days) still applies | ✓ | ✗ |
+| RG-330 (420.00 EUR) billed although protocol v3.2 removed it | ✓ | ✓ |
+| Abstract says n = 120 and all completed; 28 dropped out, n = 92 analysed | ✓ | ✓ |
+| Abstract claims 18% improvement; results table shows 10.0% relative change | ✓ | ✗ |
+| Abstract claims p < 0.05 and a causal effect; between-group p = 0.21, assessors not blinded | ✓ | ✓ |
+
+**Honest reading:** in this recorded run, the single open model caught every planted issue, and the Orchestra caught fewer. The Orchestra's cross-document answer stopped at the length limit after flagging only RG-330 (and pointed to line 6 of `budget_quote.csv`, while RG-330 is on line 5). Its scientific answer describes corrections to the abstract without naming a source file, and misses the 18% vs 10.0% mismatch. These are single runs on small CPU models, not a statistical benchmark; they are published unchanged so anyone can inspect and reproduce them.
+
+Reproduce locally (requires Ollama with `qwen3.5:4b` and `gemma4:e4b`):
+
+```bash
+npx tsx benchmarks/showcase/run-showcase.ts
+```
+
+`npx tsx benchmarks/showcase/run-showcase.ts --help` lists the options without contacting Ollama. Re-running overwrites `results.json` and the reports, and local models are not deterministic, so a new run can differ from the published one.
+
 ## Privacy & data flow
 
 **Local mode (Batuta Core + Ollama)**

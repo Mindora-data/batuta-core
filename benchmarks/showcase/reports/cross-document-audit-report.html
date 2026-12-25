@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verification report · Showcase — Cross-document audit (lab procurement)</title>
+<style>
+  body { font-family: Georgia, "Times New Roman", serif; color: #111; background: #fff; max-width: 760px; margin: 32px auto; padding: 0 20px; line-height: 1.55; }
+  h1, h2, h3, .kind, button, dt { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 12px; }
+  h2 { font-size: 18px; border-bottom: 1px solid #111; padding-bottom: 4px; margin-top: 28px; }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
+  dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; }
+  .by, .muted { color: #555; }
+  .cited { font-weight: 600; }
+  pre.block { white-space: pre-wrap; word-wrap: break-word; font: inherit; border-left: 3px solid #111; padding: 4px 12px; margin: 8px 0; background: #fafafa; }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
+  ol.steps { padding-left: 22px; }
+  ol.steps li { margin: 6px 0; }
+  .kind { display: inline-block; border: 1px solid #111; border-radius: 999px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
+  .detail { white-space: pre-wrap; color: #333; border-left: 2px solid #bbb; padding-left: 10px; margin: 4px 0 4px 2px; font-size: 0.95em; }
+  button { border: 1px solid #111; background: #111; color: #fff; border-radius: 999px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  @media print { body { margin: 0; max-width: none; } .noprint { display: none; } pre.block { background: #fff; } h2, h3 { break-after: avoid; } li, pre.block { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<p class="noprint"><button onclick="window.print()">Print / Save as PDF</button></p>
+<h1>Verification report</h1>
+<dl class="meta"><dt>Project</dt><dd>Showcase — Cross-document audit (lab procurement)</dd><dt>Date</dt><dd>25 December 2026 at 17:50</dd><dt>Language</dt><dd>English</dd></dl>
+<p class="by">Prepared with Batuta</p>
+<h2>1. Request</h2>
+<pre class="block">Audit the four project files together (contract, budget quote, lab protocol and amendment email) before we approve the quote. List every contradiction, overcharge or out-of-scope item you find, ranked by severity. For each finding, cite the exact file name(s) and the clause, line or section, and quote the conflicting figures.</pre>
+<h2>2. Project rules applied</h2>
+<pre class="block">- Always cite the file and the section, clause, or page for each finding.
+- Compare the documents against each other, not just each one on its own.
+- Don&#39;t invent data: if something is not in the documents, say so clearly.
+- Keep verified facts separate from interpretations.
+- Rank findings by severity: critical first.</pre>
+<h2>3. Project files and cited sources</h2>
+<ul>
+<li><code>amendment_email.md</code> — <span class="muted">not cited in the answers</span></li>
+<li><code>budget_quote.csv</code> — <span class="cited">cited in the answers</span> (line 6)</li>
+<li><code>contract.md</code> — <span class="muted">not cited in the answers</span></li>
+<li><code>lab_protocol.md</code> — <span class="cited">cited in the answers</span> (line 10)</li>
+</ul>
+<h2>4. What the orchestra did, step by step</h2>
+<p class="muted">Each step appears exactly as it was recorded in the conversation.</p>
+<p>Recorded review steps: 1.</p>
+<h3>Request 1</h3>
+<pre class="block">Audit the four project files together (contract, budget quote, lab protocol and amendment email) before we approve the quote. List every contradiction, overcharge or out-of-scope item you find, ranked by severity. For each finding, cite the exact file name(s) and the clause, line or section, and quote the conflicting figures.</pre>
+<ol class="steps">
+<li><span class="kind">Reviewer</span> Reviewing with Ollama…</li>
+<li><span class="kind">Read</span> Director read <code>budget_quote.csv</code><div class="detail">line,item_code,description,quantity,unit_price_eur,line_total_eur,notes
+1,RG-410,qPCR master mix 500 reactions,20,57.50,1150.00,list price 2026
+2,RG-225,Nuclease-free water 1 L,30,</div></li>
+<li><span class="kind">Read</span> Director read <code>lab_protocol.md</code><div class="detail"># Protocol NBI-PCR-07 — Viral load quantification (version 3.2)
+
+## 4. Reagents and consumables
+| Item code | Use | Quantity per batch |
+|---|---|---|
+| RG-410 | Amplification mast</div></li>
+</ol>
+<h2>5. Final result</h2>
+<pre class="block">There is a conflict between your documents:
+
+- **lab_protocol.md** (line 10–11) states that RG-330 was removed in version 3.2 and should not be purchased for NBI-PCR-07.
+- **budget_quote.csv** (line 6) still lists RG-330 with a total of €420.00, noted as &quot;added per protocol request&quot;.
+
+This means the budget includes an item that is no longer approved by the protocol. Would you like me to remove RG-330 from the budget quote to match the protocol?
+
+The reply hit the length limit. Try splitting it into smaller steps.</pre>
+<p><strong>Cited sources:</strong> <code>lab_protocol.md</code> (line 10), <code>budget_quote.csv</code> (line 6)</p>
+
+</body>
+</html>

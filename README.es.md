@@ -61,6 +61,39 @@ npm run benchmark -- --out benchmarks/results
 npm run benchmark -- --task factual-extraction --director qwen3.5:9b --worker gemma4:e4b
 ```
 
+## 1 modelo abierto vs Orquesta de Batuta — Casos locales reales
+
+Se ejecutaron de principio a fin dos casos complejos con varios archivos, con modelos locales de Ollama (solo CPU), el 25 de diciembre de 2026, usando el motor real `runOrchestration` y el código real del Informe de verificación. Cada respuesta de [`benchmarks/showcase/results.json`](benchmarks/showcase/results.json) se guarda exactamente como la devolvió el modelo, y ambas se puntúan con las mismas comprobaciones deterministas (3 problemas plantados por caso).
+
+- **Caso 1 — Auditoría cruzada de documentos (compras de laboratorio):** contrato, presupuesto, protocolo de laboratorio y email de enmienda ([archivos](benchmarks/showcase/cases/cross-document-audit), [Informe de verificación](benchmarks/showcase/reports/cross-document-audit-report.md)).
+- **Caso 2 — Revisión científica y de método (antes de enviar):** resumen, métodos, tabla de resultados y notas de ética ([archivos](benchmarks/showcase/cases/scientific-review), [Informe de verificación](benchmarks/showcase/reports/scientific-review-report.md)).
+
+| Caso | 1 modelo abierto solo (`qwen3.5:4b`) | Orquesta de Batuta (`qwen3.5:4b` Director → `gemma4:e4b` Especialista → `gemma4:e4b` Revisor) |
+| --- | --- | --- |
+| Auditoría cruzada de documentos | **3/3** detectados · 282,8 s · cita 4/4 archivos | **1/3** detectados · 1321,3 s · cita 2/4 archivos |
+| Revisión científica y de método | **3/3** detectados · 180,1 s · cita 4/4 archivos | **2/3** detectados · 291,8 s · cita 0/4 archivos |
+
+Comprobaciones (✓ detectado, ✗ no detectado):
+
+| Comprobación | 1 modelo | Orquesta |
+| --- | :-: | :-: |
+| RG-410 presupuestado a 57,50 EUR, por encima del tope de 48,00 EUR del contrato (Anexo I) | ✓ | ✗ |
+| El presupuesto aplica 25 días laborables de entrega de una enmienda sin firmar; sigue vigente la cláusula 5.1 (15 días laborables) | ✓ | ✗ |
+| RG-330 (420,00 EUR) facturado aunque el protocolo v3.2 lo eliminó | ✓ | ✓ |
+| El resumen dice n = 120 y que todos terminaron; 28 abandonaron y se analizaron n = 92 | ✓ | ✓ |
+| El resumen afirma una mejora del 18 %; la tabla muestra un cambio relativo del 10,0 % | ✓ | ✗ |
+| El resumen afirma p < 0,05 y un efecto causal; p = 0,21 entre grupos y evaluadores sin cegar | ✓ | ✓ |
+
+**Lectura honesta:** en esta ejecución registrada, el modelo abierto en solitario detectó todos los problemas plantados y la Orquesta detectó menos. La respuesta de la Orquesta en la auditoría cruzada se cortó por el límite de longitud tras señalar solo RG-330 (y apuntó a la línea 6 de `budget_quote.csv`, cuando RG-330 está en la línea 5). Su respuesta científica describe correcciones al resumen sin nombrar ningún archivo fuente y no detecta la diferencia entre el 18 % y el 10,0 %. Son ejecuciones únicas con modelos pequeños en CPU, no un benchmark estadístico; se publican sin cambios para que cualquiera pueda revisarlas y reproducirlas.
+
+Reproducir en local (necesitas Ollama con `qwen3.5:4b` y `gemma4:e4b`):
+
+```bash
+npx tsx benchmarks/showcase/run-showcase.ts
+```
+
+`npx tsx benchmarks/showcase/run-showcase.ts --help` muestra las opciones sin contactar con Ollama. Al volver a ejecutarlo se sobrescriben `results.json` y los informes, y los modelos locales no son deterministas, así que una nueva ejecución puede diferir de la publicada.
+
 ## Privacidad y flujo de datos
 
 **Modo local (Batuta Core + Ollama)**
