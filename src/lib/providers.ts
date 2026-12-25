@@ -4,6 +4,7 @@ import { uid } from "@/lib/id";
 import { redactSecrets } from "@/lib/redact";
 import { localProvidersAllowed, ollamaBaseUrl, ollamaExtraBody } from "@/lib/ollama";
 import { localFetch } from "@/lib/ollama-fetch";
+import { CompatUrlError, compatServerError, compatUrlMessage, normalizeOpenAIBaseUrl, OPENAI_COMPATIBLE_PROVIDER } from "@/lib/openai-compatible";
 import { resolvePublicHttpsBaseUrl } from "@/lib/ssrf-resolve";
 import { UnsafeUrlError } from "@/lib/ssrf";
 import type { CompletionRequest, CompletionResult, JsonObject, ModelMessage, ToolCall, ToolDef } from "@/lib/types";
@@ -347,7 +348,7 @@ async function completeOpenAI(
     const json = await requestJson(
       fetchImpl,
       url,
-      { authorization: `Bearer ${key}`, "content-type": "application/json", ...extraHeaders },
+      { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json", ...extraHeaders },
       { ...base, max_tokens: maxTokens },
       key,
       req.signal,
@@ -364,7 +365,7 @@ async function completeOpenAI(
     const json = await requestJson(
       fetchImpl,
       url,
-      { authorization: `Bearer ${key}`, "content-type": "application/json", ...extraHeaders },
+      { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json", ...extraHeaders },
       { ...base, max_completion_tokens: maxTokens },
       key,
       req.signal,
@@ -585,6 +586,41 @@ async function completeOllama(req: CompletionRequest, fetchImpl: FetchLike, loca
   return completeOpenAI(req, "ollama-local", transport, `${base}/chat/completions`, {}, locale, "error", retry, { extraBody: ollamaExtraBody() });
 }
 
+/** OpenAI-compatible open-source server (LM Studio, vLLM, llama.cpp, TGI, lab GPU). API key optional. */
+async function completeOpenAICompatible(req: CompletionRequest, fetchImpl: FetchLike, locale: Locale, retry: ProviderRetry): Promise<CompletionResult> {
+  if (!req.model.trim()) throw new Error(apiMessage(locale, "missingModel"));
+  let base: string;
+  try {
+    base = normalizeOpenAIBaseUrl(req.baseUrl ?? "");
+  } catch (error) {
+    throw new Error(compatUrlMessage(error instanceof CompatUrlError ? error.problem : "format", locale));
+  }
+  if (!localProvidersAllowed()) {
+    // Local servers switched off on this machine: only public https endpoints stay reachable.
+    const url = new URL(base);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol === "http:" || host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
+      await resolvePublicHttpsBaseUrl(base);
+    }
+  }
+  const key = req.apiKey.trim();
+  try {
+    return await completeOpenAI(req, key, fetchImpl, base + "/chat/completions", {}, locale, "error", retry, { extraBody: {} });
+  } catch (error) {
+    if (error instanceof Error && (error.name === "AbortError" || error instanceof UnsafeUrlError)) throw error;
+    const message = error instanceof Error ? error.message : "";
+    if (!message || message === apiMessage(locale, "providerRetries") || message === apiMessage(locale, "providerDown")) {
+      throw new Error(
+        locale === "en"
+          ? "Could not connect to the server at " + base + ". Make sure it is running."
+          : "No puedo conectar con el servidor en " + base + ". Comprueba que está arrancado.",
+      );
+    }
+    const status = /(?:error|status) (\d{3})/.exec(message);
+    throw new Error(redactSecrets(compatServerError(status ? Number(status[1]) : 0, message, req.model, locale), [key]));
+  }
+}
+
 export async function complete(req: CompletionRequest, fetchImpl: FetchLike = fetch, locale: Locale = "es", retry: ProviderRetry = {}): Promise<CompletionResult> {
   if (req.provider === "ollama") {
     try {
@@ -599,6 +635,9 @@ export async function complete(req: CompletionRequest, fetchImpl: FetchLike = fe
       }
       throw new Error(message);
     }
+  }
+  if (req.provider === OPENAI_COMPATIBLE_PROVIDER) {
+    return completeOpenAICompatible(req, fetchImpl, locale, { maxAttempts: 2, ...retry });
   }
   const key = req.apiKey.trim();
   if (!key) throw new Error(apiMessage(locale, "missingKey"));

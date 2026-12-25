@@ -21,6 +21,7 @@ const ALLOWED_PROVIDERS = new Set<string>([
   "xai",
   "groq",
   "custom",
+  "openai-compatible",
 ]);
 
 export async function POST(request: Request) {
@@ -47,8 +48,10 @@ export async function POST(request: Request) {
   }
   const clientKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
   const envKey = isCatalogProvider(provider) ? (readServerKey(provider, process.env) ?? "") : "";
+  // OpenAI-compatible open-source servers (LM Studio, vLLM, llama.cpp…) often need no key.
+  const keyOptional = provider === "ollama" || provider === "openai-compatible";
   const apiKey = provider === "ollama" ? "" : clientKey || envKey;
-  if (provider !== "ollama" && !apiKey) {
+  if (!keyOptional && !apiKey) {
     return Response.json({ error: apiMessage(locale, "missingKey") }, { status: 400 });
   }
   const messages = parseMessages(body.messages);

@@ -20,12 +20,14 @@ import { isUncheckedResult } from "@/lib/review-note";
 import type { Activity, CatalogProviderId, CompletionResult, ModelCaller, ProjectFile, ServerKeyFlags, Worker } from "@/lib/types";
 import type { MessageKey } from "@/lib/i18n";
 import { buildZip } from "@/lib/zip";
+import { normalizeOpenAIBaseUrl, OPENAI_COMPAT_PRESETS, OPENAI_COMPATIBLE_PROVIDER, presetForBaseUrl, type OpenAICompatPresetId } from "@/lib/openai-compatible";
 
 type TabId = "chat" | "files" | "settings";
 
 type LocalAiChoice = {
   id: string;
-  provider: "ollama" | CatalogProviderId;
+  provider: "ollama" | "openai-compatible" | CatalogProviderId;
+  baseUrl?: string;
   model: string;
   label: string;
   tag?: "recommended" | "light";
@@ -42,6 +44,9 @@ type LocalChatMessage = {
 
 const STORAGE_KEYS = "batuta:core:keys";
 const STORAGE_STATE = "batuta:core:state";
+const STORAGE_COMPAT = "batuta:core:openai-compatible";
+
+type CompatConfig = { baseUrl: string; models: string[] };
 /** «Fuentes citadas»: project files named in an answer, each opens the file in the Files tab. */
 function CitedSources({ text, files, onOpen }: { text: string; files: ProjectFile[]; onOpen: (name: string) => void }) {
   const { t } = useI18n();
@@ -83,6 +88,19 @@ function modelTag(model: string): "recommended" | "light" | undefined {
   return undefined;
 }
 
+
+function compatServerName(baseUrl: string, locale: string): string {
+  const preset = presetForBaseUrl(baseUrl);
+  if (preset === "lmstudio") return "LM Studio";
+  if (preset === "vllm") return "vLLM";
+  if (preset === "llamacpp") return "llama.cpp";
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return locale === "en" ? "Custom server" : "Servidor propio";
+  }
+}
+
 function LocalShell() {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<TabId>("chat");
@@ -114,6 +132,14 @@ function LocalShell() {
   const [guidedNote, setGuidedNote] = useState<MessageKey | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const draftRef = useRef<HTMLTextAreaElement | null>(null);
+  const [compat, setCompat] = useState<CompatConfig | null>(null);
+  const [compatPreset, setCompatPreset] = useState<OpenAICompatPresetId>("lmstudio");
+  const [compatUrl, setCompatUrl] = useState<string>("http://localhost:1234/v1");
+  const [compatKeyDraft, setCompatKeyDraft] = useState<string>("");
+  const [compatDetecting, setCompatDetecting] = useState<boolean>(false);
+  const [compatMessage, setCompatMessage] = useState<string | null>(null);
+  const [compatManual, setCompatManual] = useState<boolean>(false);
+  const [compatManualModel, setCompatManualModel] = useState<string>("");
 
   const checkLocalAi = useCallback(async () => {
     try {
@@ -206,6 +232,12 @@ function LocalShell() {
     try {
       const savedKeys = JSON.parse(localStorage.getItem(STORAGE_KEYS) || "{}") as Record<string, string>;
       if (savedKeys && typeof savedKeys === "object") setOwnKeys(savedKeys);
+      const savedCompat = JSON.parse(localStorage.getItem(STORAGE_COMPAT) || "null") as CompatConfig | null;
+      if (savedCompat && typeof savedCompat.baseUrl === "string" && Array.isArray(savedCompat.models)) {
+        setCompat({ baseUrl: savedCompat.baseUrl, models: savedCompat.models.filter((m): m is string => typeof m === "string" && Boolean(m.trim())) });
+        setCompatUrl(savedCompat.baseUrl);
+        setCompatPreset(presetForBaseUrl(savedCompat.baseUrl));
+      }
       const saved = JSON.parse(localStorage.getItem(STORAGE_STATE) || "null") as {
         enabledIds?: Record<string, boolean>;
         directorId?: string;
@@ -251,6 +283,19 @@ function LocalShell() {
         enabled: enabledIds[id] ?? true,
       });
     }
+    if (compat) {
+      for (const model of compat.models) {
+        const id = OPENAI_COMPATIBLE_PROVIDER + ":" + compat.baseUrl + ":" + model;
+        list.push({
+          id,
+          provider: "openai-compatible",
+          model,
+          baseUrl: compat.baseUrl,
+          label: model + " · " + compatServerName(compat.baseUrl, locale),
+          enabled: enabledIds[id] ?? true,
+        });
+      }
+    }
     for (const provider of OPTIONAL_PROVIDERS) {
       const hasKey = Boolean(ownKeys[provider]?.trim() || serverKeys[provider]);
       if (!hasKey) continue;
@@ -265,7 +310,7 @@ function LocalShell() {
       });
     }
     return list;
-  }, [localAi, ownKeys, serverKeys, enabledIds]);
+  }, [localAi, ownKeys, serverKeys, enabledIds, compat, locale]);
 
   const activeChoices = useMemo(() => choices.filter((c) => c.enabled), [choices]);
 
@@ -321,6 +366,89 @@ function LocalShell() {
     }
   }
 
+
+  function persistCompat(next: CompatConfig | null) {
+    setCompat(next);
+    try {
+      if (next) localStorage.setItem(STORAGE_COMPAT, JSON.stringify(next));
+      else localStorage.removeItem(STORAGE_COMPAT);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function persistCompatKey() {
+    const value = compatKeyDraft.trim();
+    const next = { ...ownKeys };
+    if (value) next[OPENAI_COMPATIBLE_PROVIDER] = value;
+    else delete next[OPENAI_COMPATIBLE_PROVIDER];
+    setOwnKeys(next);
+    try {
+      localStorage.setItem(STORAGE_KEYS, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+    return value || ownKeys[OPENAI_COMPATIBLE_PROVIDER] || "";
+  }
+
+  function addCompatModels(baseUrl: string, models: string[]) {
+    const same = compat && compat.baseUrl === baseUrl;
+    const merged = same ? [...compat.models] : [];
+    for (const model of models) if (!merged.includes(model)) merged.push(model);
+    persistCompat({ baseUrl, models: merged });
+  }
+
+  async function detectCompatModels() {
+    setCompatMessage(null);
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeOpenAIBaseUrl(compatUrl);
+    } catch {
+      setCompatMessage(t("compatUrlLabel") + ": http://localhost:1234/v1");
+      return;
+    }
+    setCompatUrl(baseUrl);
+    const apiKey = persistCompatKey();
+    setCompatDetecting(true);
+    try {
+      const response = await fetch("/api/openai-compatible/models", {
+        method: "POST",
+        headers: { "content-type": "application/json", "accept-language": locale },
+        body: JSON.stringify({ baseUrl, apiKey }),
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; baseUrl?: string; models?: string[]; error?: string; manual?: boolean } | null;
+      if (data?.ok && Array.isArray(data.models)) {
+        addCompatModels(data.baseUrl ?? baseUrl, data.models);
+        setCompatManual(false);
+        setCompatMessage(t("compatFound", { count: data.models.length }));
+      } else {
+        setCompatManual(data?.manual !== false);
+        setCompatMessage(data?.error || "HTTP " + response.status);
+      }
+    } catch {
+      setCompatManual(true);
+      setCompatMessage(locale === "en" ? "Could not reach Batuta Core." : "No se pudo contactar con Batuta Core.");
+    } finally {
+      setCompatDetecting(false);
+    }
+  }
+
+  function addCompatManualModel() {
+    const model = compatManualModel.trim();
+    if (!model) return;
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeOpenAIBaseUrl(compatUrl);
+    } catch {
+      setCompatMessage(t("compatUrlLabel") + ": http://localhost:1234/v1");
+      return;
+    }
+    persistCompatKey();
+    addCompatModels(baseUrl, [model]);
+    setCompatManualModel("");
+    setCompatMessage(t("compatFound", { count: 1 }));
+  }
+
   async function handleSend(event: FormEvent) {
     event.preventDefault();
     await sendText(draft.trim());
@@ -342,6 +470,8 @@ function LocalShell() {
     const callModel: ModelCaller = async ({ role, worker, messages: modelMessages, tools, temperature, signal }) => {
       const target = role === "leader" ? director : worker ?? director;
       const apiKey = target.provider === "ollama" ? "" : ownKeys[target.provider] ?? "";
+      const choice = choices.find((c) => c.provider === target.provider && c.model === target.model && (target.provider !== "openai-compatible" || c.baseUrl));
+      const compatBase = target.provider === "openai-compatible" ? choice?.baseUrl ?? compat?.baseUrl : undefined;
       const response = await fetch("/api/complete", {
         method: "POST",
         headers: { "content-type": "application/json", "accept-language": locale },
@@ -350,6 +480,7 @@ function LocalShell() {
           provider: target.provider,
           model: target.model,
           apiKey,
+          ...(compatBase ? { baseUrl: compatBase } : {}),
           messages: modelMessages,
           tools,
           temperature,
@@ -1034,6 +1165,120 @@ function LocalShell() {
                 </div>
               ) : null}
 
+
+              <div data-testid="openai-compatible-card" className="mt-3 rounded-field border border-line p-3.5">
+                <p className="text-sm font-medium">{t("compatTitle")}</p>
+                <p className="mt-0.5 text-xs text-muted">{t("compatSub")}</p>
+                <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={t("compatTitle")}>
+                  {OPENAI_COMPAT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={"compat-preset-" + preset.id}
+                      aria-pressed={compatPreset === preset.id}
+                      onClick={() => {
+                        setCompatPreset(preset.id);
+                        if (preset.baseUrl) setCompatUrl(preset.baseUrl);
+                        setCompatMessage(null);
+                      }}
+                      className={"min-h-8 rounded-full border px-3 text-xs font-medium " + (compatPreset === preset.id ? "border-ink bg-ink text-white" : "border-line hover:border-ink")}
+                    >
+                      {preset.id === "other" ? t("compatPresetOther") : preset.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="mt-3 block text-xs text-muted" htmlFor="compat-url">
+                  {t("compatUrlLabel")}
+                </label>
+                <input
+                  id="compat-url"
+                  data-testid="compat-url"
+                  value={compatUrl}
+                  onChange={(e) => {
+                    setCompatUrl(e.target.value);
+                    setCompatPreset(presetForBaseUrl(e.target.value));
+                  }}
+                  placeholder="http://localhost:1234/v1"
+                  className="mt-1 min-h-10 w-full rounded-field border border-line bg-paper px-3 text-sm outline-none focus:border-ink"
+                />
+                <label className="mt-3 block text-xs text-muted" htmlFor="compat-key">
+                  {t("compatKeyLabel")}
+                </label>
+                <input
+                  id="compat-key"
+                  data-testid="compat-key"
+                  type="password"
+                  autoComplete="off"
+                  value={compatKeyDraft}
+                  onChange={(e) => setCompatKeyDraft(e.target.value)}
+                  placeholder={ownKeys[OPENAI_COMPATIBLE_PROVIDER] ? "••••••••" : ""}
+                  className="mt-1 min-h-10 w-full rounded-field border border-line bg-paper px-3 text-sm outline-none focus:border-ink"
+                />
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="compat-detect"
+                    disabled={compatDetecting}
+                    onClick={() => void detectCompatModels()}
+                    className="min-h-9 rounded-full bg-ink px-4 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    {compatDetecting ? t("compatDetecting") : t("compatDetect")}
+                  </button>
+                  {compat ? (
+                    <button
+                      type="button"
+                      data-testid="compat-remove"
+                      onClick={() => {
+                        persistCompat(null);
+                        setCompatMessage(null);
+                      }}
+                      className="min-h-9 rounded-full border border-line px-3 text-xs font-medium hover:border-ink"
+                    >
+                      {t("compatRemove")}
+                    </button>
+                  ) : null}
+                </div>
+                {compatMessage ? (
+                  <p data-testid="compat-message" role="status" className="mt-2.5 text-xs text-ink">
+                    {compatMessage}
+                  </p>
+                ) : null}
+                {compat && compat.models.length > 0 ? (
+                  <ul data-testid="compat-models" className="mt-2 flex flex-wrap gap-1.5">
+                    {compat.models.map((model) => (
+                      <li key={model} className="rounded-full border border-line px-2.5 py-1 text-xs">
+                        {model}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {compatManual ? (
+                  <div className="mt-3">
+                    <label className="block text-xs text-muted" htmlFor="compat-manual">
+                      {t("compatManualLabel")}
+                    </label>
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      <input
+                        id="compat-manual"
+                        data-testid="compat-manual"
+                        value={compatManualModel}
+                        onChange={(e) => setCompatManualModel(e.target.value)}
+                        className="min-h-10 min-w-0 flex-1 rounded-field border border-line bg-paper px-3 text-sm outline-none focus:border-ink"
+                      />
+                      <button
+                        type="button"
+                        data-testid="compat-manual-add"
+                        disabled={!compatManualModel.trim()}
+                        onClick={addCompatManualModel}
+                        className="min-h-10 rounded-full border border-ink px-4 text-xs font-medium disabled:opacity-50"
+                      >
+                        {t("compatManualAdd")}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
               {choices.length > 0 ? (
                 <ul className="mt-4 divide-y divide-line border-t border-line">
                   {choices.map((choice) => (
@@ -1041,7 +1286,7 @@ function LocalShell() {
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium">{choice.label}</p>
                         <div className="mt-0.5 flex items-center gap-2 text-xs text-muted">
-                          <span>{choice.provider === "ollama" ? "Ollama · local" : providerLabel(choice.provider)}</span>
+                          <span>{choice.provider === "ollama" ? "Ollama · local" : choice.provider === "openai-compatible" ? choice.baseUrl : providerLabel(choice.provider)}</span>
                           {choice.tag === "recommended" ? (
                             <span className="rounded-full border border-ink px-2 py-0.5 text-[11px] text-ink">
                               {t("recommended")}
