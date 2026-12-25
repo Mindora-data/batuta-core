@@ -36,6 +36,16 @@ Abre [http://localhost:3000](http://localhost:3000):
 - Si todavía no has descargado ningún modelo, entra en **Ajustes → Tus IA** (o desde la pantalla inicial) y pulsa **Descargar `qwen3.5:9b`** o **Descargar `gemma4:e4b`**, sin escribir comandos de terminal.
 - Si Ollama aún no está abierto, verás un enlace directo a `ollama.com/download` y el botón **Reintentar detección**.
 
+## Cualquier servidor compatible con OpenAI (LM Studio, vLLM, llama.cpp, GPU de laboratorio)
+
+Batuta Core no depende solo de Ollama. Además de Ollama, funciona con **cualquier servidor de modelos de código abierto compatible con OpenAI**: [LM Studio](https://lmstudio.ai), [vLLM](https://docs.vllm.ai), [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`, Hugging Face TGI o el servidor GPU de tu laboratorio.
+
+1. Arranca tu servidor (por ejemplo, el servidor local de LM Studio en `http://localhost:1234/v1`, vLLM en `http://localhost:8000/v1` o llama.cpp en `http://localhost:8080/v1`).
+2. Abre **Ajustes → Tus IA → Servidor propio (LM Studio, vLLM…)**, elige un ajuste rápido o escribe la dirección (y una clave de API opcional) y pulsa **Detectar modelos**.
+3. Activa los modelos detectados y elige quién dirige. Se mezclan libremente con los modelos de Ollama; por ejemplo, Qwen en Ollama como Director y un modelo del laboratorio en vLLM como Especialista o Revisor.
+
+Si un servidor no ofrece `/v1/models`, escribe el nombre del modelo a mano. La dirección y la lista de modelos se quedan en tu navegador; la clave opcional se guarda igual que las demás claves, solo en tu navegador.
+
 ## Modo terminal (CLI)
 
 También puedes lanzar Director → Ejecutor → Revisión cruzada desde la terminal sobre cualquier carpeta local:

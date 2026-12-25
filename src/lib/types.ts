@@ -17,9 +17,9 @@ export const CATALOG_IDS = [
 
 export type CatalogProviderId = (typeof CATALOG_IDS)[number];
 
-export type ProviderId = CatalogProviderId | "custom" | "ollama";
+export type ProviderId = CatalogProviderId | "custom" | "ollama" | "openai-compatible";
 
-export const PROVIDERS: ProviderId[] = [...CATALOG_IDS, "custom", "ollama"];
+export const PROVIDERS: ProviderId[] = [...CATALOG_IDS, "custom", "ollama", "openai-compatible"];
 
 export type JsonObject = Record<string, unknown>;
 
@@ -305,5 +305,5 @@ export function isCatalogProvider(value: string): value is CatalogProviderId {
 }
 
 export function isProviderId(value: string): value is ProviderId {
-  return value === "custom" || value === "ollama" || isCatalogProvider(value);
+  return value === "custom" || value === "ollama" || value === "openai-compatible" || isCatalogProvider(value);
 }

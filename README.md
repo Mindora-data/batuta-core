@@ -8,7 +8,7 @@ One AI leads, the others execute and check each other's work — running private
 ## Why Batuta Core?
 
 - **Built for everyone, not just AI engineers:** bilingual (ES/EN), minimalist black-and-white interface with simple switches (**Your AIs** + **Leads**).
-- **Private by default:** runs locally with Ollama on `localhost:11434`. Your files and prompts never leave your machine.
+- **Private by default:** runs locally with Ollama on `localhost:11434` or any OpenAI-compatible server (LM Studio, vLLM, llama.cpp, lab GPUs). Your files and prompts never leave your machine.
 - **No terminal needed for models:** download free open-weights models (`qwen3.5:9b` recommended, `gemma4:e4b` light/review) in one click right inside the web app with live progress.
 - **No single-vendor lock-in:** use free local Ollama models, or optionally mix in your own API keys (OpenAI, Anthropic, Google Gemini, DeepSeek, Mistral, Groq, OpenRouter).
 - **Cross-checked results:** a Director delegates work to worker models and an optional second model reviews deliverables before saving them.
@@ -35,6 +35,16 @@ Open [http://localhost:3000](http://localhost:3000):
 - If Ollama is running, Batuta automatically detects your local models.
 - If you haven't downloaded a model yet, open **Settings → Your AIs** (or use the home prompt) and click **Download `qwen3.5:9b`** or **Download `gemma4:e4b`** — no `ollama pull` command required.
 - If Ollama isn't running yet, the app shows a direct link to `ollama.com/download` and a **Check again** button.
+
+## Any OpenAI-compatible server (LM Studio, vLLM, llama.cpp, lab GPUs)
+
+Batuta Core is not locked to Ollama. Besides Ollama, it works with **any open-source model server that speaks the OpenAI API**: [LM Studio](https://lmstudio.ai), [vLLM](https://docs.vllm.ai), [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`, Hugging Face TGI, or your lab's own GPU server.
+
+1. Start your server (for example LM Studio's local server on `http://localhost:1234/v1`, vLLM on `http://localhost:8000/v1`, or llama.cpp on `http://localhost:8080/v1`).
+2. Open **Settings → Your AIs → Custom server (LM Studio, vLLM…)**, pick a preset or type the address (plus an optional API key), and click **Detect models**.
+3. Turn the detected models on and choose the Director. They mix freely with Ollama models, for example Qwen on Ollama as Director and a lab model on vLLM as Specialist or Reviewer.
+
+If a server does not expose `/v1/models`, type the model name by hand. The address and model list stay in your browser; an optional key follows the same browser-only storage as the other API keys.
 
 ## CLI mode
 
